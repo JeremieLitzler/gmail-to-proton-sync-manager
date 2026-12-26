@@ -65,6 +65,15 @@ class FakeMailbox:
         self.folders[unquote(name)] = {}
         return "OK", [b""]
 
+    def delete(self, name):
+        assert unquote(name) != self.selected, "deleting the selected mailbox"
+        del self.folders[unquote(name)]
+        return "OK", [b""]
+
+    def unselect(self):
+        self.selected = None
+        return "OK", [b""]
+
     def select(self, name, readonly=False):
         name = unquote(name)
         if name not in self.folders:

@@ -400,6 +400,120 @@ class Labels(CommandTest):
         self.run_command("apply")
         self.assertEqual(self.labels(), {"Gmail:&AMk-cole": ["one"], 'Gmail:say "hi"': ["one"]})
 
+    def test_removes_every_label_the_counterpart_does_not_have_with_or_without_the_prefix(self):
+        self.mail(one=("Work",), two=())
+        for name in ("Gmail:Work", "Gmail:Old", "Mine"):
+            self.label(name, "INBOX", "one")
+        self.label("Mine", "INBOX", "two")
+        folder = dict(self.proton.folders["INBOX"])
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels()["Gmail:Work"], ["one"])
+        self.assertEqual(self.labels()["Mine"], [])
+        self.assertEqual(self.labels().get("Gmail:Old", []), [])
+        self.assertEqual(self.proton.folders["INBOX"], folder)
+        self.assertIn("Removed labels from 2 emails", out)
+
+    def test_native_kept_and_spam_counterparts_keep_their_labels(self):
+        self.mailboxes(
+            gmail=[email("<n@sender.example>"), email("<k@sender.example>"), email("<t@sender.example>")],
+            spam=[email("<j@sender.example>"), email("<t@sender.example>")],
+            INBOX=[email("<n@sender.example>", "Native", to="me@proton.example"),
+                   email("<j@sender.example>", "Junk"), email("<t@sender.example>", "Twice"),
+                   email("<k@sender.example>", "Kept copy")],
+            Folders__Keep_in_Proton=[email("<k@sender.example>", "Kept")])
+        for subject in ("Native", "Junk", "Twice"):
+            self.label("Mine", "INBOX", subject)
+        self.label("Mine", KEEP, "Kept")
+        before = self.proton.subjects()
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects(), before)
+        self.assertIn("Nothing to change.", out)
+
+    def test_stops_instead_of_removing_labels_when_a_read_is_incomplete(self):
+        self.mail(one=("Work",))
+        self.label("Mine", "INBOX", "one")
+        before = self.proton.subjects()
+        uid = self.gmail.uid
+
+        def no_labels(command, *args):
+            status, data = uid(command, *args)
+            if command == "FETCH":
+                data = [(d[0].replace(b"X-GM-LABELS", b"X-OTHER"), d[1]) if isinstance(d, tuple) else d for d in data]
+            return status, data
+
+        self.gmail.uid = no_labels
+        self.assertIn("without its labels", self.run_command("apply")[1])
+        self.gmail.uid = uid
+        self.proton.hidden_folder, self.proton.hidden_from_fetch = "Labels/Mine", 1
+        self.assertIn("returned only 0 of 1", self.run_command("apply")[1])
+        self.assertEqual(self.proton.subjects(), before)
+
+    def test_limit_counts_an_email_once_for_its_additions_and_removals(self):
+        self.mail(one=("Work",), two=("Work",))
+        self.label("Mine", "INBOX", "one")
+        self.label("Mine", "INBOX", "two")
+        self.run_command("apply", "--limit", "1")
+        self.assertEqual(self.labels(), {"Gmail:Work": ["one"], "Mine": ["two"]})
+
+    def stale_labels(self):
+        """One has a label Gmail does not; Old, Empty, Mine and Unused are carried by nothing afterwards or before."""
+        self.mail(one=("Work",))
+        for name in ("Gmail:Old", "Mine"):
+            self.label(name, "INBOX", "one")
+        for name in ("Gmail:Empty", "Unused"):
+            self.proton.create(f'"Labels/{name}"')
+
+    def test_apply_deletes_mirrored_labels_no_email_carries_and_undo_recreates_them(self):
+        self.stale_labels()
+        before = self.proton.subjects()
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels(), {"Gmail:Work": ["one"], "Mine": [], "Unused": []})
+        self.assertIn("Deleted 2 labels", out)
+        [log] = self.base.glob("applied-*.csv")
+        self.assertIsNone(self.run_command("undo", str(log))[1])
+        self.assertEqual(self.proton.subjects(), {**before, "Labels/Gmail:Work": []})
+
+    def test_dry_run_reports_label_removals_and_deletions_and_changes_nothing(self):
+        self.stale_labels()
+        before = self.proton.subjects()
+        out, stopped = self.run_command("dry-run")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects(), before)
+        self.assertEqual(self.proton.opened_for_writing, [])
+        self.assertEqual([(r["action"], r["subject"], r["labels"]) for r in self.report("dry-run")],
+                         [("label", "one", "Gmail:Work"), ("unlabel", "one", "Gmail:Old, Mine"),
+                          ("delete-label", "", "Gmail:Empty"), ("delete-label", "", "Gmail:Old")])
+        self.assertIn("Emails to lose labels: 1", out)
+        self.assertIn("Labels to delete: 2", out)
+
+    def test_keeps_a_mirrored_label_still_carried_by_any_email(self):
+        self.mail(one=(), two=())
+        self.label("Gmail:Old", "INBOX", "one")
+        self.label("Gmail:Old", "INBOX", "two")
+        self.proton._add("Trash", email(None, "trashed earlier"))
+        self.label("Gmail:Unidentified", "Trash", "trashed earlier")
+        self.run_command("apply", "--limit", "1")
+        self.assertEqual(self.labels(), {"Gmail:Old": ["two"], "Gmail:Unidentified": ["trashed earlier"]})
+
+    def test_undo_recreates_a_deleted_label_after_a_crash(self):
+        self.mail(one=())
+        self.label("Gmail:Old", "INBOX", "one")
+        before = self.proton.subjects()
+        delete = self.proton.delete
+
+        def delete_then_drop(name):
+            delete(name)
+            raise OSError("connection lost")
+
+        self.proton.delete = delete_then_drop
+        self.assertEqual(self.run_command("apply")[1], "STOPPED: connection lost")
+        [log] = self.base.glob("applied-*.csv")
+        self.assertIsNone(self.run_command("undo", str(log))[1])
+        self.assertEqual(self.proton.subjects(), before)
+
     def test_native_and_kept_emails_get_no_label(self):
         self.mailboxes(
             gmail=[email("<n@sender.example>", labels=("Work",)), email("<k@sender.example>", labels=("Work",))],

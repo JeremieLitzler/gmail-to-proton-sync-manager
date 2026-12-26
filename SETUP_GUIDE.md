@@ -1,6 +1,6 @@
 # Setup guide
 
-`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It also adds your Gmail labels to the emails that came through Gmail. It never permanently deletes anything, and it opens Gmail read-only.
+`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It also mirrors your Gmail labels onto the emails that came through Gmail. It never permanently deletes an email, and it opens Gmail read-only.
 
 ## Requirements
 
@@ -54,9 +54,9 @@ Earlier versions moved emails to `Folders/Not in Gmail`. That folder is now an o
    python sync.py dry-run
    ```
 
-   Open the `dry-run-*.csv` file and check that every email listed with the action `remove` is one you no longer want in your normal folders, and that the labels listed with the action `label` are the ones you expect.
+   Open the `dry-run-*.csv` file and check that every email listed with the action `remove` is one you no longer want in your normal folders, that the labels listed with the action `label` (added) and `unlabel` (taken off) are the ones you expect, and that you no longer want the labels listed with the action `delete-label`.
 
-3. Change a single email as a test (removals come before label changes), then look at it in Proton:
+3. Change a single email as a test (removals come before label changes), then look at it in Proton. `Gmail:` labels that no email carries are still deleted:
 
    ```sh
    python sync.py apply --limit 1
@@ -74,13 +74,13 @@ The removed emails are now in Proton's Trash. If Proton is set to empty the Tras
 
 ## Undo
 
-Every `apply` that changes something writes an `applied-*.csv` log. To move the removed emails back to their original folders with their labels, and take off the labels that run added:
+Every `apply` that changes something writes an `applied-*.csv` log. To move the removed emails back to their original folders with their labels, put back the labels that run took off (recreating the ones it deleted) and take off the labels it added:
 
 ```sh
 python sync.py undo applied-YYYYMMDD-HHMMSS.csv
 ```
 
-Undo only finds removed emails that are still in Proton's Trash. Labels that `apply` created stay in Proton, even if no email carries them any more.
+Undo only finds removed emails that are still in Proton's Trash. Labels that `apply` created stay in Proton until the next `apply`, which deletes the `Gmail:` ones no email carries. A recreated label does not get its former colour back.
 
 ## What gets moved
 
@@ -97,9 +97,13 @@ Any other email is moved only if all of these are true:
 
 Emails without a `Message-ID` are always kept.
 
-## What gets labelled
+## How labels are mirrored
 
-An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is) and is still in Gmail's "All Mail" gets every label you created in Gmail that it does not have yet. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. Kept emails and emails sent to Proton directly are left as they are. No label is taken off.
+An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is) and is still in Gmail's "All Mail" gets exactly the labels you created in Gmail. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. **Every other Proton label is taken off it, including labels you added in Proton, with or without `Gmail:`.** To keep labels of your own on such an email, move it to `Keep in Proton`.
+
+Kept emails, emails sent to Proton directly and emails whose counterpart is in Gmail's Spam keep their labels.
+
+A `Gmail:` label that no email carries is deleted. An email in Proton's Trash still carries its labels. Labels without the `Gmail:` prefix are never deleted.
 
 ## Settings
 

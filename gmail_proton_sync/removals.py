@@ -1,13 +1,15 @@
-"""The dry-run and apply commands: move trashed and absent emails to Trash, and add Gmail's labels."""
+"""The dry-run and apply commands: move trashed and absent emails to Trash, and mirror Gmail's labels."""
 import json
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes, policy
 from email.utils import getaddresses
+from functools import partial
 
 from .config import Stop, load_config
-from .imap import (TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder, move,
+from .imap import (TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder, kept_folders, move,
                    open_for_writing, open_gmail, open_proton, require_move)
-from .labels import add_labels, create_label, mirrored_labels, proton_labels, readable, uids_by_id
+from .labels import (MIRRORED, add_labels, create_label, delete_label, mirrored_labels, proton_labels,
+                     readable, remove_label, uids_by_id)
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, message_id, normalise, text
 from .report import write_csv
 
@@ -67,12 +69,19 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels):
     stats = dict.fromkeys(("scanned", "in_gmail", "trashed", "in_spam", "absent", "not_via_gmail",
                            "also_sent_to_proton", "recent", "no_id"), 0)
     removals, labellable = [], []
+    # Label folders only tell Message-IDs apart, so one native or kept copy protects every copy.
+    protected = set(spam_ids)
+    for folder in kept_folders(proton, cfg):
+        protected |= uids_by_id(proton, folder).keys()
     for folder in folders_to_scan(proton, cfg):
         for uid, date, headers in fetch_headers(proton, all_uids(proton, folder), HEADER_FIELDS):
             stats["scanned"] += 1
             mid = message_id(headers)
             values = [str(v) for h in ADDRESS_HEADERS for v in headers.get_all(h, [])]
             addresses = {normalise(a) for _, a in getaddresses(values) if "@" in a}
+            came_through = gmail in addresses and not addresses & own
+            if mid and not came_through:
+                protected.add(mid)
             if not mid:
                 stats["no_id"] += 1
             elif mid in trashed_ids:  # asked for: no grace delay, whoever it was also sent to
@@ -80,7 +89,7 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels):
                 removals.append(report_row("remove", folder, uid, date, headers, mid))
             elif mid in gmail_ids:
                 stats["in_gmail"] += 1
-                if gmail in addresses and not addresses & own and gmail_labels.get(mid):
+                if came_through:
                     labellable.append(report_row("label", folder, uid, date, headers, mid))
             elif mid in spam_ids:
                 stats["in_spam"] += 1
@@ -93,25 +102,55 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels):
             else:
                 stats["absent"] += 1
                 removals.append(report_row("remove", folder, uid, date, headers, mid))
-    return stats, removals, labellable
+    return stats, removals, labellable, protected
 
 
-def missing_labels(proton, labellable, gmail_labels):
-    """Return (rows of the emails lacking a label, {label folder: its Message-IDs} as read)."""
-    existing = proton_labels(proton)
-    wanted = set().union(*(gmail_labels[row["message_id"]] for row in labellable))
-    members = {label: uids_by_id(proton, label).keys() for label in sorted(wanted & existing)}
+def label_changes(proton, labellable, gmail_labels, protected):
+    """Return (rows of the emails whose labels differ from Gmail's, {label folder: {Message-ID: UIDs}} as read).
+
+    Each row gets the labels to add in "labels" and those to remove in "drop".
+    """
+    members = {label: uids_by_id(proton, label) for label in sorted(proton_labels(proton))}
     for row in labellable:
-        row["labels"] = sorted(label for label in gmail_labels[row["message_id"]]
-                               if row["message_id"] not in members.get(label, ()))
-    return [row for row in labellable if row["labels"]], members
+        mid = row["message_id"]
+        has = {label for label, mids in members.items() if mid in mids}
+        row["labels"] = sorted(gmail_labels[mid] - has)
+        row["drop"] = [] if mid in protected else sorted(has - gmail_labels[mid])
+    return [row for row in labellable if row["labels"] or row["drop"]], members
+
+
+def emptied_labels(changes, members, labellable, gmail_labels):
+    """Return the mirrored labels no email will carry once "changes" are made."""
+    wanted = set().union(*(gmail_labels[row["message_id"]] for row in labellable))
+    dropped = {}
+    for row in changes:
+        for label in row["drop"]:
+            dropped.setdefault(label, set()).add(row["message_id"])
+    return [label for label, mids in members.items() if label.startswith(MIRRORED)
+            and label not in wanted and mids.keys() <= dropped.get(label, set())]
+
+
+def deletion_rows(labels):
+    return [{"action": "delete-label", "labels": [label], "from": "", "subject": ""} for label in labels]
+
+
+def log_rows(changes):
+    """Split each changed email into a "label" row and an "unlabel" row."""
+    rows = []
+    for change in changes:
+        row = {key: value for key, value in change.items() if key != "drop"}
+        if change["labels"]:
+            rows.append(row)
+        if change["drop"]:
+            rows.append({**row, "action": "unlabel", "labels": change["drop"]})
+    return rows
 
 
 def analyse(cfg, proton):
     print("Reading Gmail...")
     gmail_ids, trashed_ids, spam_ids, total, gmail_labels = read_gmail(cfg)
     print(f"Gmail has {total} emails. Reading Proton...")
-    stats, removals, labellable = compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels)
+    stats, removals, labellable, protected = compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels)
     labels = {"scanned": "Scanned in Proton", "in_gmail": "Still in Gmail (kept)",
               "trashed": "In Gmail's Trash (removed)",
               "in_spam": "In Gmail's Spam (kept)",
@@ -121,17 +160,21 @@ def analyse(cfg, proton):
               "no_id": "No Message-ID (kept)", "absent": "Absent from Gmail"}
     for key, label in labels.items():
         print(f"  {label}: {stats[key]}")
-    additions, members = missing_labels(proton, labellable, gmail_labels)
-    print(f"  Emails to get labels: {len(additions)}")
-    return stats, removals, additions, members
+    changes, members = label_changes(proton, labellable, gmail_labels, protected)
+    print(f"  Emails to get labels: {sum(bool(row['labels']) for row in changes)}")
+    print(f"  Emails to lose labels: {sum(bool(row['drop']) for row in changes)}")
+    emptied = partial(emptied_labels, members=members, labellable=labellable, gmail_labels=gmail_labels)
+    print(f"  Labels to delete: {len(emptied(changes))}")
+    return stats, removals, changes, members, emptied
 
 
 def cmd_dry_run(_):
     cfg = load_config()
     proton = open_proton(cfg)
-    _, removals, additions, _ = analyse(cfg, proton)
+    _, removals, changes, _, emptied = analyse(cfg, proton)
     proton.logout()
-    rows = removals + [{**row, "labels": ", ".join(map(readable, row["labels"]))} for row in additions]
+    rows = removals + [{**row, "labels": ", ".join(map(readable, row["labels"]))}
+                       for row in log_rows(changes) + deletion_rows(emptied(changes))]
     print(f"Nothing was changed. Report: {write_csv('dry-run', rows)}")
 
 
@@ -139,32 +182,35 @@ def cmd_apply(args):
     cfg = load_config()
     proton = open_proton(cfg)
     require_move(proton)
-    stats, removals, additions, members = analyse(cfg, proton)
+    stats, removals, changes, members, emptied = analyse(cfg, proton)
     if removals and not (stats["in_gmail"] or stats["trashed"] or stats["in_spam"]):
         raise Stop("No Proton email matched Gmail, so the Message-IDs are probably different. Nothing moved.")
     if args.limit is not None:
         removals = removals[:args.limit]
-        additions = additions[:args.limit - len(removals)]
+        changes = changes[:args.limit - len(removals)]
     cap = cfg["max_moves"] if args.max_moves is None else args.max_moves
     if len(removals) > cap:
         raise Stop(f"{len(removals)} emails would move, above the limit of {cap}. Nothing moved. "
                    f"If the dry run looks right, add --max-moves {len(removals)}")
-    if not (removals or additions):
+    deletions = emptied(changes)  # after --limit: a label stays while an email left out still has it
+    if not (removals or changes or deletions):
         print("Nothing to change.")
         return
     if removals:
         # A removed email loses its labels when it leaves Trash, so undo needs all of them.
-        for label in sorted(proton_labels(proton)):
-            if label not in members:
-                members[label] = uids_by_id(proton, label).keys()
         for row in removals:
             row["labels"] = sorted(label for label, mids in members.items() if row["message_id"] in mids)
     # Written first, so undo works after a crash.
-    log = write_csv("applied", [{**row, "labels": json.dumps(row["labels"])} for row in removals + additions])
+    rows = log_rows(changes)
+    additions = [row for row in rows if row["action"] == "label"]
+    log = write_csv("applied", [{**row, "labels": json.dumps(row["labels"])} for row in removals + rows + deletion_rows(deletions)])
     done = remove(proton, removals)
+    unlabelled = unlabel_emails(proton, [row for row in rows if row["action"] == "unlabel"])
+    deleted = sum(delete_label(proton, label) for label in deletions)
     labelled = label_emails(proton, additions)
     proton.logout()
-    print(f"Moved {done} emails to Trash. Added labels to {labelled} emails. Log: {log}")
+    print(f"Moved {done} emails to Trash. Added labels to {labelled} emails. "
+          f"Removed labels from {unlabelled} emails. Deleted {deleted} labels. Log: {log}")
 
 
 def remove(proton, removals):
@@ -181,6 +227,17 @@ def remove(proton, removals):
         move(proton, current, row["uid"], TRASH)
         done += 1
     return done
+
+
+def unlabel_emails(proton, rows):
+    by_label = {}
+    for row in rows:
+        for label in row["labels"]:
+            by_label.setdefault(label, set()).add(row["message_id"])
+    done = set()
+    for label, mids in by_label.items():
+        done |= remove_label(proton, label, mids)
+    return len(done)
 
 
 def label_emails(proton, additions):
