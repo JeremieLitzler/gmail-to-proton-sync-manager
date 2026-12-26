@@ -21,6 +21,8 @@ class FakeMailbox:
         self.capabilities = capabilities
         self.next_uid = 1
         self.selected, self.writable = None, False
+        self.opened_for_writing = []
+        self.hidden_from_search = 0
         self.hidden_from_fetch = 0  # emails a FETCH silently leaves out
         for name, emails in folders.items():
             self.folders[name] = {}
@@ -64,12 +66,14 @@ class FakeMailbox:
         if name not in self.folders:
             return "NO", [b"no such folder"]
         self.selected, self.writable = name, not readonly
+        if not readonly:
+            self.opened_for_writing.append(name)
         return "OK", [str(len(self.folders[name])).encode()]
 
     def uid(self, command, *args):
         emails = self.folders[self.selected]
         if command == "SEARCH":
-            return "OK", [" ".join(emails).encode()]
+            return "OK", [" ".join(list(emails)[self.hidden_from_search:]).encode()]
         if command == "FETCH":
             data = []
             wanted = [u for u in args[0].split(",") if u in emails]

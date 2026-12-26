@@ -68,6 +68,7 @@ class CommandTest(unittest.TestCase):
             except SystemExit as exit_:
                 stopped = str(exit_.code)
         self.assertEqual(self.gmail.subjects(), self.gmail_before, "Gmail must not change")
+        self.assertEqual(self.gmail.opened_for_writing, [], "Gmail must be read-only")
         return out.getvalue(), stopped
 
     def report(self, kind):
@@ -157,6 +158,14 @@ class SafetyStops(CommandTest):
         self.gmail.hidden_from_fetch = 1
         self.assert_apply_stops("Gmail returned only 0 of 1 emails")
 
+    def test_incomplete_folder_listing(self):
+        self.gmail.hidden_from_search = 1
+        self.assert_apply_stops("the server returned 0 of 1 emails")
+
+    def test_bridge_cannot_move(self):
+        self.proton.capabilities = "IMAP4rev1"
+        self.assert_apply_stops("does not support MOVE")
+
     def test_no_proton_email_matches_gmail(self):
         self.mailboxes(gmail=[email("<other@sender.example>")], INBOX=[email()])
         self.assert_apply_stops("No Proton email matched Gmail")
@@ -215,6 +224,57 @@ class ApplyAndUndo(CommandTest):
         self.assertIsNone(stopped)
         self.assertIn("Moved 2 emails back.", out)
         self.assertEqual(self.proton.subjects(), {**self.before, REVIEW: []})
+
+    def test_skips_an_email_that_changed_since_the_scan(self):
+        select = self.proton.select
+
+        def select_and_swap(name, readonly=False):
+            if not readonly and name == '"INBOX"':
+                self.proton.folders["INBOX"]["2"] = email("<swapped@sender.example>", "Swapped")
+            return select(name, readonly)
+
+        self.proton.select = select_and_swap
+        out, _ = self.run_command("apply")
+        self.assertIn("Skipped, changed since the scan: One", out)
+        self.assertIn("Moved 1 emails", out)
+        self.assertEqual(self.proton.subjects()["INBOX"], ["Still in Gmail", "Swapped"])
+
+    def test_log_is_complete_before_a_crash_so_undo_works(self):
+        uid = self.proton.uid
+        moves = []
+
+        def drop_on_second_move(command, *args):
+            if command == "MOVE":
+                moves.append(args)
+                if len(moves) == 2:
+                    raise OSError("connection lost")
+            return uid(command, *args)
+
+        self.proton.uid = drop_on_second_move
+        _, stopped = self.run_command("apply")
+        self.assertEqual(stopped, "STOPPED: connection lost")
+        self.assertEqual([r["subject"] for r in self.report("applied")], ["One", "Two"])
+
+        self.proton.uid = uid
+        [log] = self.base.glob("applied-*.csv")
+        self.run_command("undo", str(log))
+        self.assertEqual(self.proton.subjects(), {**self.before, REVIEW: []})
+
+    def test_scans_archive(self):
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>")],
+                       Archive=[email("<gone@sender.example>", "Archived")])
+        self.run_command("apply")
+        self.assertEqual(self.proton.subjects()[REVIEW], ["Archived"])
+
+    def test_undo_stops_when_bridge_cannot_move(self):
+        self.run_command("apply")
+        [log] = self.base.glob("applied-*.csv")
+        moved = self.proton.subjects()
+        self.proton.capabilities = "IMAP4rev1"
+        _, stopped = self.run_command("undo", str(log))
+        self.assertIn("does not support MOVE", stopped)
+        self.assertEqual(self.proton.subjects(), moved)
 
     def test_limit_moves_at_most_that_many(self):
         self.run_command("apply", "--limit", "1")
