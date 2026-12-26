@@ -1,0 +1,110 @@
+# Setup guide
+
+`sync.py` finds Proton emails that came through Gmail but are no longer in Gmail, and moves them to a review folder in Proton. It never deletes anything, and it opens Gmail read-only.
+
+## Requirements
+
+- Python 3 with the `keyring` package: `python -m pip install keyring`
+- [Proton Mail Bridge](https://proton.me/mail/bridge) (needs a paid Proton plan), running and signed in
+- A Gmail account with 2-Step Verification, so that you can create an app password
+
+## Prepare Gmail
+
+1. Create an app password at <https://myaccount.google.com/apppasswords>.
+2. In Gmail, open Settings > Labels and tick "Show in IMAP" for "All Mail".
+3. In Gmail, open Settings > Forwarding and POP/IMAP. If "Folder size limits" is shown, select "Do not limit the number of messages in an IMAP folder". With a limit, older emails look as if they are gone from Gmail.
+
+## Prepare Proton
+
+1. In Bridge, open your account's mailbox details and note the IMAP port, username and password. The Bridge password is not your Proton account password.
+2. Optional: create a Proton folder named `Keep in Proton`. Emails in that folder and its subfolders are never moved.
+
+## Configure the script
+
+Run the commands from the repository folder.
+
+```sh
+python sync.py setup
+```
+
+- Gmail address: Your Gmail address
+- Username shown in Bridge: The IMAP username from Bridge
+- All your Proton addresses: Every Proton address and alias you own, separated by commas. Do not include your Gmail address
+- Bridge IMAP port: Press Enter for `1143`, or type the port Bridge shows
+- Gmail app password: The app password created above (hidden while you type)
+- Bridge password: The IMAP password from Bridge (hidden while you type)
+
+Passwords are stored in the operating system keychain (Windows Credential Manager on Windows). The other settings are written to `config.json`.
+
+## Run it
+
+1. Test both connections and list the folders that will be scanned:
+
+   ```sh
+   python sync.py check
+   ```
+
+2. Write a report of what would move, without changing anything:
+
+   ```sh
+   python sync.py dry-run
+   ```
+
+   Open the `dry-run-*.csv` file and check that every listed email is one you no longer want in your normal folders.
+
+3. Move a single email as a test, then look at it in Proton:
+
+   ```sh
+   python sync.py apply --limit 1
+   ```
+
+4. Move the rest:
+
+   ```sh
+   python sync.py apply
+   ```
+
+   `apply` scans again instead of reading the dry-run report. If more than 50 emails would move, it stops without moving anything and tells you the `--max-moves` value to add.
+
+The emails are now in `Folders/Not in Gmail`. Review them in Proton and delete them yourself if you want to.
+
+## Undo
+
+Every `apply` that moves emails writes an `applied-*.csv` log. To move those emails back to their original folders:
+
+```sh
+python sync.py undo applied-YYYYMMDD-HHMMSS.csv
+```
+
+Undo only finds emails that are still in the review folder.
+
+## What gets moved
+
+An email is moved only if all of these are true:
+
+- It is in `INBOX`, `Archive` or one of your own folders (`Folders/...`), outside the review and keep folders.
+- Its `Message-ID` is not in Gmail's "All Mail". Emails archived in Gmail are still there, but emails in Gmail's Trash or Spam are not.
+- Your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header.
+- None of your Proton addresses is in those headers.
+- It is older than 7 days.
+
+Emails without a `Message-ID` are always kept.
+
+## Settings
+
+Edit `config.json` to change these values. Running `setup` again resets them to the defaults.
+
+- `review_folder` (default `Folders/Not in Gmail`): Where emails are moved
+- `keep_folder` (default `Folders/Keep in Proton`): Folder that is never scanned
+- `grace_days` (default `7`): Emails newer than this are kept
+- `max_moves` (default `50`): `apply` stops above this number
+
+`config.json` and the CSV files contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
+
+## Troubleshooting
+
+- `No config.json yet` or `No saved ... password`: Run `python sync.py setup`
+- `Gmail "All Mail" is hidden`: Tick "Show in IMAP" for "All Mail" in Gmail
+- Connection refused: Start Bridge and check that `bridge_port` in `config.json` matches Bridge
+- Login failed: Run `setup` again with the Gmail app password and the Bridge password
+- `This Bridge version does not support MOVE`: Update Bridge
