@@ -24,7 +24,8 @@ jobs:
           python-version: "3.x"
 
       # Coverage is for CI only, the sync does not depend on it.
-      - run: python -m pip install --only-binary :all: coverage==7.18.0
+      - run: |
+          python -m pip install --only-binary :all: coverage==7.18.0
 
       - name: Run the tests with coverage
         id: tests
