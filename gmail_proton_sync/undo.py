@@ -11,14 +11,16 @@ from .report import read_csv
 def cmd_undo(args):
     cfg = load_config()
     rows = read_csv(args.file)
-    # Logs from before labels were synced have neither an action nor labels.
+    # Logs from before labels were mirrored have neither an action nor labels.
     removals = [row for row in rows if row.get("action") in (None, "remove")]
-    origin = {row["message_id"]: row["folder"] for row in removals}
+    origins = {}  # one folder per logged removal, in the order they moved
+    for row in removals:
+        origins.setdefault(row["message_id"], []).append(row["folder"])
     proton = open_proton(cfg)
     require_move(proton)
-    found = [(uid.decode(), origin[message_id(h)])
+    found = [(uid.decode(), origins[message_id(h)].pop(0))
              for uid, _, h in fetch_headers(proton, all_uids(proton, TRASH), "MESSAGE-ID")
-             if message_id(h) in origin]
+             if origins.get(message_id(h))]
     open_for_writing(proton, TRASH)
     for uid, folder in found:
         move(proton, TRASH, uid, folder)
@@ -30,8 +32,8 @@ def cmd_undo(args):
             for label in json.loads(row["labels"]):
                 added.setdefault(label, set()).add(row["message_id"])
     unlabelled = set()
-    for label, mids in added.items():
-        unlabelled |= remove_label(proton, label, mids)
+    for label in added.keys() & proton_labels(proton):  # one deleted since has nothing to remove
+        unlabelled |= remove_label(proton, label, added[label])
     print(f"Removed labels from {len(unlabelled)} emails.")
     proton.logout()
 

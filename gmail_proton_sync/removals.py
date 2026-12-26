@@ -62,50 +62,55 @@ def report_row(action, folder, uid, date, headers, mid):
             "from": text(headers.get("From")), "subject": text(headers.get("Subject")), "message_id": mid}
 
 
-def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels):
+def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
     gmail = normalise(cfg["gmail"])
     own = {normalise(a) for a in cfg["proton_addresses"]}
     cutoff = datetime.now(timezone.utc) - timedelta(days=cfg["grace_days"])
     stats = dict.fromkeys(("scanned", "in_gmail", "trashed", "in_spam", "absent", "not_via_gmail",
-                           "also_sent_to_proton", "recent", "no_id"), 0)
+                           "also_sent_to_proton", "same_id_stays", "recent", "no_id"), 0)
     removals, labellable = [], []
-    # Label folders only tell Message-IDs apart, so one native or kept copy protects every copy.
-    protected = set(spam_ids)
+    # Label folders only tell Message-IDs apart, so one native or kept email holds back all with its Message-ID.
+    stays, emails = set(), []
     for folder in kept_folders(proton, cfg):
-        protected |= uids_by_id(proton, folder).keys()
+        stays |= uids_by_id(proton, folder).keys()
+    # Read every folder before deciding: the email that stays may be in a later one.
     for folder in folders_to_scan(proton, cfg):
         for uid, date, headers in fetch_headers(proton, all_uids(proton, folder), HEADER_FIELDS):
-            stats["scanned"] += 1
             mid = message_id(headers)
             values = [str(v) for h in ADDRESS_HEADERS for v in headers.get_all(h, [])]
             addresses = {normalise(a) for _, a in getaddresses(values) if "@" in a}
             came_through = gmail in addresses and not addresses & own
             if mid and not came_through:
-                protected.add(mid)
-            if not mid:
-                stats["no_id"] += 1
-            elif mid in trashed_ids and came_through:  # asked for: no grace delay
-                stats["trashed"] += 1
-                removals.append(report_row("remove", folder, uid, date, headers, mid))
-            elif mid in gmail_ids:
-                stats["in_gmail"] += 1
-                if came_through:
-                    labellable.append(report_row("label", folder, uid, date, headers, mid))
-            elif mid in spam_ids:
-                stats["in_spam"] += 1
-            elif gmail not in addresses:
-                stats["not_via_gmail"] += 1
-            elif addresses & own:
-                stats["also_sent_to_proton"] += 1
-            elif date is None or date > cutoff:
-                stats["recent"] += 1
-            else:
-                stats["absent"] += 1
-                removals.append(report_row("remove", folder, uid, date, headers, mid))
-    return stats, removals, labellable, protected
+                stays.add(mid)
+            emails.append((folder, uid, date, headers, mid, addresses, came_through))
+    for folder, uid, date, headers, mid, addresses, came_through in emails:
+        stats["scanned"] += 1
+        if not mid:
+            stats["no_id"] += 1
+        elif mid in trashed_ids and came_through and mid not in stays:  # asked for: no grace delay
+            stats["trashed"] += 1
+            removals.append(report_row("remove", folder, uid, date, headers, mid))
+        elif mid in gmail_ids:
+            stats["in_gmail"] += 1
+            if came_through:
+                labellable.append(report_row("label", folder, uid, date, headers, mid))
+        elif mid in spam_ids:
+            stats["in_spam"] += 1
+        elif gmail not in addresses:
+            stats["not_via_gmail"] += 1
+        elif addresses & own:
+            stats["also_sent_to_proton"] += 1
+        elif mid in stays:
+            stats["same_id_stays"] += 1
+        elif date is None or date > cutoff:
+            stats["recent"] += 1
+        else:
+            stats["absent"] += 1
+            removals.append(report_row("remove", folder, uid, date, headers, mid))
+    return stats, removals, labellable, stays | spam_ids
 
 
-def label_changes(proton, labellable, gmail_labels, protected):
+def label_changes(proton, labellable, gmail_labels, keeps_labels):
     """Return (rows of the emails whose labels differ from Gmail's, {label folder: {Message-ID: UIDs}} as read).
 
     Each row gets the labels to add in "labels" and those to remove in "drop".
@@ -115,7 +120,7 @@ def label_changes(proton, labellable, gmail_labels, protected):
         mid = row["message_id"]
         has = {label for label, mids in members.items() if mid in mids}
         row["labels"] = sorted(gmail_labels[mid] - has)
-        row["drop"] = [] if mid in protected else sorted(has - gmail_labels[mid])
+        row["drop"] = [] if mid in keeps_labels else sorted(has - gmail_labels[mid])
     return [row for row in labellable if row["labels"] or row["drop"]], members
 
 
@@ -150,31 +155,32 @@ def analyse(cfg, proton):
     print("Reading Gmail...")
     gmail_ids, trashed_ids, spam_ids, total, gmail_labels = read_gmail(cfg)
     print(f"Gmail has {total} emails. Reading Proton...")
-    stats, removals, labellable, protected = compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels)
-    labels = {"scanned": "Scanned in Proton", "in_gmail": "Still in Gmail (kept)",
+    stats, removals, labellable, keeps_labels = compare(cfg, proton, gmail_ids, trashed_ids, spam_ids)
+    captions = {"scanned": "Scanned in Proton", "in_gmail": "Still in Gmail (kept)",
               "trashed": "In Gmail's Trash (removed)",
               "in_spam": "In Gmail's Spam (kept)",
               "not_via_gmail": "Did not come through Gmail (kept)",
               "also_sent_to_proton": "Also sent to a Proton address (kept)",
+              "same_id_stays": "Same Message-ID as an email that stays (kept)",
               "recent": f"Newer than {cfg['grace_days']} days (kept)",
               "no_id": "No Message-ID (kept)", "absent": "Absent from Gmail"}
-    for key, label in labels.items():
-        print(f"  {label}: {stats[key]}")
-    changes, members = label_changes(proton, labellable, gmail_labels, protected)
+    for key, caption in captions.items():
+        print(f"  {caption}: {stats[key]}")
+    changes, members = label_changes(proton, labellable, gmail_labels, keeps_labels)
     print(f"  Emails to get labels: {sum(bool(row['labels']) for row in changes)}")
     print(f"  Emails to lose labels: {sum(bool(row['drop']) for row in changes)}")
-    emptied = partial(emptied_labels, members=members, labellable=labellable, gmail_labels=gmail_labels)
-    print(f"  Labels to delete: {len(emptied(changes))}")
-    return stats, removals, changes, members, emptied
+    find_emptied_labels = partial(emptied_labels, members=members, labellable=labellable, gmail_labels=gmail_labels)
+    print(f"  Labels to delete: {len(find_emptied_labels(changes))}")
+    return stats, removals, changes, members, find_emptied_labels
 
 
 def cmd_dry_run(_):
     cfg = load_config()
     proton = open_proton(cfg)
-    _, removals, changes, _, emptied = analyse(cfg, proton)
+    _, removals, changes, _, find_emptied_labels = analyse(cfg, proton)
     proton.logout()
     rows = removals + [{**row, "labels": ", ".join(map(readable, row["labels"]))}
-                       for row in log_rows(changes) + deletion_rows(emptied(changes))]
+                       for row in log_rows(changes) + deletion_rows(find_emptied_labels(changes))]
     print(f"Nothing was changed. Report: {write_csv('dry-run', rows)}")
 
 
@@ -182,7 +188,7 @@ def cmd_apply(args):
     cfg = load_config()
     proton = open_proton(cfg)
     require_move(proton)
-    stats, removals, changes, members, emptied = analyse(cfg, proton)
+    stats, removals, changes, members, find_emptied_labels = analyse(cfg, proton)
     if removals and not (stats["in_gmail"] or stats["trashed"] or stats["in_spam"]):
         raise Stop("No Proton email matched Gmail, so the Message-IDs are probably different. Nothing moved.")
     if args.limit is not None:
@@ -192,7 +198,7 @@ def cmd_apply(args):
     if len(removals) > cap:
         raise Stop(f"{len(removals)} emails would move, above the limit of {cap}. Nothing moved. "
                    f"If the dry run looks right, add --max-moves {len(removals)}")
-    deletions = emptied(changes)  # after --limit: a label stays while an email left out still has it
+    deletions = find_emptied_labels(changes)  # after --limit: a label stays while an email left out still has it
     if not (removals or changes or deletions):
         print("Nothing to change.")
         return

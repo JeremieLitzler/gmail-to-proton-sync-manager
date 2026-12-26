@@ -86,7 +86,7 @@ Undo only finds removed emails that are still in Proton's Trash. Labels that `ap
 
 Only `INBOX`, `Archive` and your own folders (`Folders/...`) are scanned, never the keep folder.
 
-An email that came through Gmail (your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header, none of your Proton addresses is) and whose `Message-ID` is in Gmail's Trash is moved at once, however recent it is. An email also sent to a Proton address is always kept.
+An email that came through Gmail (your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header, none of your Proton addresses is) and whose `Message-ID` is in Gmail's Trash is moved at once, however recent it is. An email also sent to a Proton address is always kept, and so is every other email with the same `Message-ID`, trashed or not. The same goes for a native Proton email and a kept email.
 
 Any other email is moved only if all of these are true:
 
