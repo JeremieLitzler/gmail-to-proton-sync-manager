@@ -166,7 +166,7 @@ class SafetyStops(CommandTest):
         self.proton.capabilities = "IMAP4rev1"
         self.assert_apply_stops("does not support MOVE")
 
-    def test_no_proton_email_matches_gmail(self):
+    def test_no_proton_email_has_a_counterpart(self):
         self.mailboxes(gmail=[email("<other@sender.example>")], INBOX=[email()])
         self.assert_apply_stops("No Proton email matched Gmail")
 
