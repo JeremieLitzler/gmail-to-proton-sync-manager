@@ -13,6 +13,7 @@ BATCH = 200
 # Only INBOX, Archive and your own folders are scanned.
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
+SENT = "Sent"  # Proton's Sent, as Bridge names it
 
 
 def ok(response, action):

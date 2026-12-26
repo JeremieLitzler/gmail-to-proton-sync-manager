@@ -12,7 +12,9 @@ def cmd_undo(args):
     cfg = load_config()
     rows = read_csv(args.file)
     # Logs from before labels were mirrored have neither an action nor labels.
-    removals = [row for row in rows if row.get("action") in (None, "remove")]
+    skipped = {(row["folder"], row["uid"]) for row in rows if row.get("action") == "skipped"}
+    removals = [row for row in rows if row.get("action") in (None, "remove")
+                and (row["folder"], row["uid"]) not in skipped]
     origins = {}  # one folder per logged removal, in the order they moved
     for row in removals:
         origins.setdefault(row["message_id"], []).append(row["folder"])

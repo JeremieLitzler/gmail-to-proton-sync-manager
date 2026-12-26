@@ -3,12 +3,16 @@
 no longer there, to Proton's Trash, and mirror Gmail's labels on the others. No email
 is permanently deleted, and Gmail is opened read-only.
 
+An email with a Proton address in To or Cc is native, and never counts as came
+through Gmail. Proton's Sent folder is only read: an email with a namesake there
+loses no label.
+
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
   check            test both connections and list the folders to be scanned
   dry-run          write a CSV report of what would change, change nothing
   apply            move the emails to Trash and mirror the labels
-  undo FILE.csv    reverse the changes listed in an "applied" CSV
+  undo FILE.csv    reverse the changes listed in an "applied" CSV, skipped removals excepted
 """
 import argparse
 import imaplib

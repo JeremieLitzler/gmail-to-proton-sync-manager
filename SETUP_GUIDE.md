@@ -80,28 +80,28 @@ Every `apply` that changes something writes an `applied-*.csv` log. To move the 
 python sync.py undo applied-YYYYMMDD-HHMMSS.csv
 ```
 
-Undo only finds removed emails that are still in Proton's Trash. Labels that `apply` created stay in Proton until the next `apply`, which deletes the `Gmail:` ones no email carries. A recreated label does not get its former colour back.
+Undo only finds removed emails that are still in Proton's Trash. An email that `apply` skipped because it changed since the scan is logged as `skipped`, and `undo` does not move it. Labels that `apply` created stay in Proton until the next `apply`, which deletes the `Gmail:` ones no email carries. A recreated label does not get its former colour back.
 
 ## What gets moved
 
 Only `INBOX`, `Archive` and your own folders (`Folders/...`) are scanned, never the keep folder.
 
-An email that came through Gmail (your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header, none of your Proton addresses is) and whose `Message-ID` is in Gmail's Trash is moved at once, however recent it is. An email also sent to a Proton address is always kept, and so is every other email with the same `Message-ID`, trashed or not. The same goes for a native Proton email and a kept email.
+An email that came through Gmail (your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header, none of your Proton addresses is in `To` or `Cc`) and whose `Message-ID` is in Gmail's Trash is moved at once, however recent it is. An email also sent to a Proton address is always kept, and so is every other email with the same `Message-ID`, trashed or not. The same goes for a native Proton email and a kept email.
 
 Any other email is moved only if all of these are true:
 
 - Its `Message-ID` is neither in Gmail's "All Mail" (archived emails are still there) nor in Gmail's Spam. An email in Spam is left alone until Gmail purges it.
 - Your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header.
-- None of your Proton addresses is in those headers.
+- None of your Proton addresses is in its `To` or `Cc` header. The other three headers do not count here, as forwarding puts your Proton address in them. So an email sent to a Proton address in `Bcc` counts as forwarded.
 - It is older than 7 days.
 
 Emails without a `Message-ID` are always kept.
 
 ## How labels are mirrored
 
-An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is) and is still in Gmail's "All Mail" gets exactly the labels you created in Gmail. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. **Every other Proton label is taken off it, including labels you added in Proton, with or without `Gmail:`.** To keep labels of your own on such an email, move it to `Keep in Proton`.
+An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is in `To` or `Cc`) and is still in Gmail's "All Mail" gets exactly the labels you created in Gmail. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. **Every other Proton label is taken off it, including labels you added in Proton, with or without `Gmail:`.** To keep labels of your own on such an email, move it to `Keep in Proton`.
 
-Kept emails, emails sent to Proton directly and emails whose counterpart is in Gmail's Spam keep their labels.
+Kept emails, emails sent to Proton directly and emails whose counterpart is in Gmail's Spam keep their labels. So does an email with the same `Message-ID` as one in Proton's Sent folder: it can get labels, but loses none. Sent is only read, never changed, and does not stop a removal.
 
 A `Gmail:` label that no email carries is deleted. An email in Proton's Trash still carries its labels. Labels without the `Gmail:` prefix are never deleted.
 

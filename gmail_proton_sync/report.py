@@ -17,9 +17,18 @@ def write_csv(kind, rows):
     with path.open("w", newline="", encoding="utf-8-sig") as handle:
         writer = csv.DictWriter(handle, COLUMNS)
         writer.writeheader()
-        for row in rows:
-            writer.writerow({**row, "from": safe_cell(row["from"]), "subject": safe_cell(row["subject"])})
+        _write_rows(writer, rows)
     return path
+
+
+def append_csv(path, rows):
+    with path.open("a", newline="", encoding="utf-8") as handle:
+        _write_rows(csv.DictWriter(handle, COLUMNS), rows)
+
+
+def _write_rows(writer, rows):
+    for row in rows:
+        writer.writerow({**row, "from": safe_cell(row["from"]), "subject": safe_cell(row["subject"])})
 
 
 def read_csv(path):
