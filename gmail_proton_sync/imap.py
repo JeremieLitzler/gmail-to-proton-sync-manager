@@ -103,6 +103,10 @@ def folders_to_scan(conn, cfg):
             and not any(name == s or name.startswith(s + "/") for s in skip)]
 
 
+def open_for_writing(conn, folder):
+    ok(conn.select(quote(folder)), f"Opening {folder}")
+
+
 def move(conn, source, uid, target):
     ok(conn.uid("MOVE", uid, quote(target)), f"Moving an email from {source}")
 
