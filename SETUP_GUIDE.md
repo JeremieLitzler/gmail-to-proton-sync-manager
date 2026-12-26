@@ -101,6 +101,16 @@ Edit `config.json` to change these values. Running `setup` again resets them to 
 
 `config.json` and the CSV files contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
 
+## Run the tests
+
+From the repository folder:
+
+```sh
+python -m unittest
+```
+
+The tests use fake mailboxes and a fake keychain: they need no network, no Bridge and no `keyring` package.
+
 ## Troubleshooting
 
 - `No config.json yet` or `No saved ... password`: Run `python sync.py setup`
