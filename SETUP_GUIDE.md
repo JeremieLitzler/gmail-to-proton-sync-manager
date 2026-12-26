@@ -113,7 +113,44 @@ Edit `config.json` to change these values. Running `setup` again resets them to 
 - `grace_days` (default `7`): Emails newer than this are kept, unless trashed in Gmail
 - `max_moves` (default `50`): `apply` stops above this number of removals
 
-`config.json` and the CSV files contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
+`config.json`, the CSV files and `sync.log` can contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
+
+## Schedule a daily run
+
+Do this only once you trust what `apply` does: a scheduled run changes Proton without asking. In PowerShell, from the repository folder:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c echo %DATE% %TIME% >> sync.log & python -X utf8 -u sync.py apply >> sync.log 2>&1' -WorkingDirectory (Get-Location).Path
+$trigger = New-ScheduledTaskTrigger -Daily -At '12:00'
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'Gmail to Proton sync' -Action $action -Trigger $trigger -Settings $settings
+```
+
+Change `12:00` to a time when you usually use the computer. A run needs all of these:
+
+- The computer is on and awake. A run missed because it was not is started later
+- You are signed in to Windows with the account that registered the task (a locked session is fine)
+- Bridge is running and signed in. Set it to open when Windows starts
+
+A console window shows while the run lasts. Closing it interrupts the run.
+
+To remove the task:
+
+```powershell
+Unregister-ScheduledTask -TaskName 'Gmail to Proton sync' -Confirm:$false
+```
+
+The task stores the path of the repository folder: if you move the folder, remove the task and register it again.
+
+### Read the log
+
+Each run adds its date, its output and its errors to `sync.log` in the repository folder. To see the latest lines:
+
+```powershell
+Get-Content sync.log -Tail 20 -Encoding UTF8
+```
+
+A run that fails writes a line that starts with `STOPPED:` or a Python error, so look at the log from time to time. If more than the maximum number of emails would move (`max_moves`, 50 by default), the run stops without changing anything, labels included, and so does every following run while that is still the case. Run `python sync.py dry-run`, check the report, then run `python sync.py apply --max-moves N` yourself, with the number given in the log.
 
 ## Run the tests
 
