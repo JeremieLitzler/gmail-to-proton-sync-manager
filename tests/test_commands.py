@@ -54,7 +54,7 @@ class CommandTest(unittest.TestCase):
                                                 for name, emails in proton.items()}})
         self.gmail_before = self.gmail.subjects()
 
-    def run_command(self, *args):
+    def run_command(self, *args, terminal=False):
         """Return (printed output, stop message or None)."""
         def connect(fake):
             factory = lambda *a, **k: fake
@@ -62,6 +62,7 @@ class CommandTest(unittest.TestCase):
             return factory
 
         out, stopped = io.StringIO(), None
+        out.isatty = lambda: terminal
         with mock.patch("imaplib.IMAP4_SSL", connect(self.gmail)), \
                 mock.patch("imaplib.IMAP4", connect(self.proton)), \
                 mock.patch.object(sys, "argv", ["sync.py", *args]), contextlib.redirect_stdout(out):
@@ -430,6 +431,14 @@ class ApplyAndUndo(CommandTest):
         _, stopped = self.run_command("apply")
         self.assertIsNone(stopped)
         self.assertEqual(self.proton.subjects()["Trash"], ["Parked"])
+
+
+class Progress(CommandTest):
+    def test_counts_the_emails_read_on_a_terminal_only(self):
+        self.mailboxes(gmail=[email("<a@sender.example>"), email("<b@sender.example>")], INBOX=[email("<a@sender.example>")])
+        with mock.patch("gmail_proton_sync.imap.BATCH", 1):
+            self.assertIn("1 of 2 emails read", self.run_command("dry-run", terminal=True)[0])
+            self.assertNotIn("emails read", self.run_command("dry-run")[0])
 
 
 class Labels(CommandTest):
