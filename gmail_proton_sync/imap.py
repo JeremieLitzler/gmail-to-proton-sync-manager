@@ -50,16 +50,6 @@ def all_uids(conn, folder):
     return uids
 
 
-def parse_meta(meta):
-    """Return (uid, internal date) from the description of one fetched email."""
-    uid = re.search(rb"\bUID (\d+)", meta)
-    if not uid:
-        raise Stop("The server sent an email without a UID")
-    stamp = re.search(rb'INTERNALDATE "([^"]+)"', meta)
-    date = datetime.strptime(stamp[1].decode().strip(), "%d-%b-%Y %H:%M:%S %z") if stamp else None
-    return uid[1], date
-
-
 def fetch(conn, uids, items):
     """Yield (description, headers) of each email, asking for "items" in one FETCH per batch."""
     for start in range(0, len(uids), BATCH):
@@ -83,8 +73,12 @@ def fetch(conn, uids, items):
 def fetch_headers(conn, uids, fields):
     """Yield (uid, internal date, headers)."""
     for meta, raw in fetch(conn, uids, f"BODY.PEEK[HEADER.FIELDS ({fields})]"):
-        uid, date = parse_meta(meta)
-        yield uid, date, message_from_bytes(raw, policy=policy.compat32)
+        uid = re.search(rb"\bUID (\d+)", meta)
+        if not uid:
+            raise Stop("The server sent an email without a UID")
+        stamp = re.search(rb'INTERNALDATE "([^"]+)"', meta)
+        date = datetime.strptime(stamp[1].decode().strip(), "%d-%b-%Y %H:%M:%S %z") if stamp else None
+        yield uid[1], date, message_from_bytes(raw, policy=policy.compat32)
 
 
 def open_gmail(cfg):

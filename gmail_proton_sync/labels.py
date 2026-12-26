@@ -1,14 +1,30 @@
 """Gmail labels and the Proton labels that mirror them."""
 import base64
 import re
+from typing import NamedTuple
 
 from .config import Stop
 from .imap import BATCH, all_uids, copy, fetch_headers, list_folders, ok, open_for_writing, quote
 from .messages import message_id
+from .report import Action
 
 ROOT = "Labels/"  # Bridge shows Proton labels as folders under this one
 MIRRORED = ROOT + "Gmail:"
 ASTRING = r'"(?:[^"\\]|\\.)*"|[^\s()"]+'
+
+
+class LabelChanges(NamedTuple):
+    changes: list  # rows of the emails to relabel
+    members: dict  # label folder: {Message-ID: UIDs}
+
+
+def group_by_label(pairs):
+    """Turn (labels, values) pairs into {label: [values]}."""
+    grouped = {}
+    for labels, values in pairs:
+        for label in labels:
+            grouped.setdefault(label, []).extend(values)
+    return grouped
 
 
 def mirrored_labels(meta):
@@ -74,6 +90,11 @@ def remove_label(proton, label, mids):
     return had
 
 
+def remove_labels(proton, mids_by_label):
+    """Take labels off emails. Return the Message-IDs that had one."""
+    return set().union(*(remove_label(proton, label, set(mids)) for label, mids in mids_by_label.items()))
+
+
 def delete_label(proton, label):
     """Delete a label if no email carries it. Return whether it did."""
     if all_uids(proton, label):
@@ -85,3 +106,66 @@ def delete_label(proton, label):
 
 def create_label(proton, label):
     ok(proton.create(quote(label)), f"Creating the label {readable(label)}")
+
+
+def label_changes(proton, labellable, gmail_labels, keeps_labels):
+    """Return the LabelChanges: the rows of the emails whose labels differ from Gmail's, and the labels as read.
+
+    Each row gets the labels to add in "labels" and those to remove in "drop".
+    """
+    members = {label: uids_by_id(proton, label) for label in sorted(proton_labels(proton))}
+    for row in labellable:
+        mid = row["message_id"]
+        has = {label for label, mids in members.items() if mid in mids}
+        row["labels"] = sorted(gmail_labels[mid] - has)
+        row["drop"] = [] if mid in keeps_labels else sorted(has - gmail_labels[mid])
+    return LabelChanges([row for row in labellable if row["labels"] or row["drop"]], members)
+
+
+def emptied_labels(changes, members, labellable, gmail_labels):
+    """Return the mirrored labels no email will carry once "changes" are made."""
+    wanted = set().union(*(gmail_labels[row["message_id"]] for row in labellable))
+    dropped = group_by_label((row["drop"], [row["message_id"]]) for row in changes)
+    return [label for label, mids in members.items() if label.startswith(MIRRORED)
+            and label not in wanted and mids.keys() <= set(dropped.get(label, []))]
+
+
+def deletion_rows(labels):
+    return [{"action": Action.DELETE_LABEL, "labels": [label], "from": "", "subject": ""} for label in labels]
+
+
+def log_rows(changes):
+    """Split each changed email into an Action.LABEL row and an Action.UNLABEL row."""
+    rows = []
+    for change in changes:
+        row = {key: value for key, value in change.items() if key != "drop"}
+        if change["labels"]:
+            rows.append(row)
+        if change["drop"]:
+            rows.append({**row, "action": Action.UNLABEL, "labels": change["drop"]})
+    return rows
+
+
+def unlabel_emails(proton, rows):
+    return len(remove_labels(proton, group_by_label((row["labels"], [row["message_id"]]) for row in rows)))
+
+
+def label_emails(proton, additions):
+    for label in sorted({label for row in additions for label in row["labels"]} - proton_labels(proton)):
+        create_label(proton, label)
+    done = 0
+    for folder in dict.fromkeys(row["folder"] for row in additions):
+        rows = [row for row in additions if row["folder"] == folder]
+        open_for_writing(proton, folder)
+        # Check again that these UIDs are still the same emails.
+        now = {uid.decode(): message_id(headers) for uid, _, headers in
+               fetch_headers(proton, [row["uid"].encode() for row in rows], "MESSAGE-ID")}
+        unchanged = []
+        for row in rows:
+            if now.get(row["uid"]) != row["message_id"]:
+                print(f"  Skipped, changed since the scan: {row['subject']}")
+                continue
+            unchanged.append(row)
+        done += len(unchanged)
+        add_labels(proton, folder, group_by_label((row["labels"], [row["uid"]]) for row in unchanged))
+    return done
