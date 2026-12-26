@@ -204,7 +204,7 @@ class DryRun(CommandTest):
 
 
 class TrashAndSpam(CommandTest):
-    def test_removes_trashed_emails_at_once_even_if_also_sent_to_proton_but_not_kept_ones(self):
+    def test_removes_trashed_came_through_emails_at_once_but_not_kept_or_also_sent_to_proton_ones(self):
         now = datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S +0000")
         self.mailboxes(
             gmail=[],
@@ -216,9 +216,9 @@ class TrashAndSpam(CommandTest):
         self.gmail_before = self.gmail.subjects()
         out, stopped = self.run_command("apply")
         self.assertIsNone(stopped)
-        self.assertIn("In Gmail's Trash (removed): 2", out)
+        self.assertIn("In Gmail's Trash (removed): 1", out)
         self.assertEqual(self.proton.subjects(),
-                         {"INBOX": [], "Folders/Keep in Proton": ["Kept"], "Trash": ["Both", "Recent"]})
+                         {"INBOX": ["Both"], "Folders/Keep in Proton": ["Kept"], "Trash": ["Recent"]})
 
 
     def test_leaves_an_email_in_spam_until_gmail_purges_it(self):

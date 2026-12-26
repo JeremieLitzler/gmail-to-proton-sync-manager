@@ -84,7 +84,7 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids, gmail_labels):
                 protected.add(mid)
             if not mid:
                 stats["no_id"] += 1
-            elif mid in trashed_ids:  # asked for: no grace delay, whoever it was also sent to
+            elif mid in trashed_ids and came_through:  # asked for: no grace delay
                 stats["trashed"] += 1
                 removals.append(report_row("remove", folder, uid, date, headers, mid))
             elif mid in gmail_ids:
