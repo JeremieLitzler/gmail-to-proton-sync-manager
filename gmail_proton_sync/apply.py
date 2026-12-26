@@ -1,5 +1,6 @@
 """The dry-run and apply commands: removals and labels together."""
 import json
+from collections import Counter
 from functools import partial
 from typing import Callable, NamedTuple
 
@@ -42,6 +43,17 @@ def analyse(cfg, proton):
     return Analysis(stats, removals, changes, members, find_emptied_labels)
 
 
+def within_limit(rows, limit):
+    """At most "limit" rows, all or none of each Message-ID: labels come off by Message-ID."""
+    sizes = Counter(row["message_id"] for row in rows)
+    chosen = set()
+    for mid, size in sizes.items():
+        if size <= limit:
+            chosen.add(mid)
+            limit -= size
+    return [row for row in rows if row["message_id"] in chosen]
+
+
 def cmd_dry_run(_):
     cfg = load_config()
     proton = open_proton(cfg)
@@ -58,10 +70,10 @@ def cmd_apply(args):
     require_move(proton)
     stats, removals, changes, members, find_emptied_labels = analyse(cfg, proton)
     if removals and not (stats["in_gmail"] or stats["trashed"] or stats["in_spam"]):
-        raise Stop("No Proton email matched Gmail, so the Message-IDs are probably different. Nothing moved.")
+        raise Stop("No Proton email has a counterpart in Gmail, so the Message-IDs are probably different. Nothing moved.")
     if args.limit is not None:
-        removals = removals[:args.limit]
-        changes = changes[:args.limit - len(removals)]
+        removals = within_limit(removals, args.limit)
+        changes = within_limit(changes, args.limit - len(removals))
     cap = cfg["max_moves"] if args.max_moves is None else args.max_moves
     if len(removals) > cap:
         raise Stop(f"{len(removals)} emails would move, above the limit of {cap}. Nothing moved. "

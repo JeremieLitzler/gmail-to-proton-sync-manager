@@ -92,7 +92,7 @@ Any other email is moved only if all of these are true:
 
 - Its `Message-ID` is neither in Gmail's "All Mail" (archived emails are still there) nor in Gmail's Spam. An email in Spam is left alone until Gmail purges it.
 - Your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header.
-- None of your Proton addresses is in its `To` or `Cc` header. The other three headers do not count here, as forwarding puts your Proton address in them. So an email sent to a Proton address in `Bcc` counts as forwarded.
+- None of your Proton addresses is in its `To` or `Cc` header. The other three headers do not count here, as every came-through-Gmail email has your Proton address in them. So an email sent to a Proton address in `Bcc` counts as came through Gmail.
 - It is older than 7 days.
 
 Emails without a `Message-ID` are always kept.

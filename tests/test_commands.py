@@ -164,13 +164,17 @@ class SafetyStops(CommandTest):
         self.gmail.hidden_from_search = 1
         self.assert_apply_stops("the server returned 0 of 1 emails")
 
+    def test_incomplete_proton_folder_read(self):
+        self.proton.hidden_folder, self.proton.hidden_from_fetch = "INBOX", 1
+        self.assert_apply_stops("INBOX: the server returned only 1 of 2 emails")
+
     def test_bridge_cannot_move(self):
         self.proton.capabilities = "IMAP4rev1"
         self.assert_apply_stops("does not support MOVE")
 
     def test_no_proton_email_has_a_counterpart(self):
         self.mailboxes(gmail=[email("<other@sender.example>")], INBOX=[email()])
-        self.assert_apply_stops("No Proton email matched Gmail")
+        self.assert_apply_stops("No Proton email has a counterpart in Gmail")
 
     def test_above_the_maximum(self):
         self.configure(max_moves=0)
@@ -349,8 +353,8 @@ class ApplyAndUndo(CommandTest):
 
     def two_with_one_message_id(self):
         self.mailboxes(gmail=[email("<kept@sender.example>")],
-                       INBOX=[email("<kept@sender.example>"), email("<twin@sender.example>", "In inbox")],
-                       Folders__Work=[email("<twin@sender.example>", "In work")])
+                       INBOX=[email("<kept@sender.example>"), email("<same@sender.example>", "In inbox")],
+                       Folders__Work=[email("<same@sender.example>", "In work")])
         return self.proton.subjects()
 
     def test_undo_puts_emails_with_the_same_message_id_back_in_their_own_folders(self):
@@ -363,7 +367,7 @@ class ApplyAndUndo(CommandTest):
     def test_undo_moves_back_no_more_emails_than_the_log_removed(self):
         self.two_with_one_message_id()
         self.run_command("apply")
-        self.proton._add("Trash", email("<twin@sender.example>", "Trashed by hand"))
+        self.proton._add("Trash", email("<same@sender.example>", "Trashed by hand"))
         [log] = self.base.glob("applied-*.csv")
         self.assertIn("Moved 2 emails back.", self.run_command("undo", str(log))[0])
         self.assertEqual(self.proton.subjects()["Trash"], ["Trashed by hand"])
@@ -383,6 +387,15 @@ class ApplyAndUndo(CommandTest):
         _, stopped = self.run_command("undo", str(log))
         self.assertIn("does not support MOVE", stopped)
         self.assertEqual(self.proton.subjects(), moved)
+
+    def test_limit_moves_all_emails_with_the_same_message_id_or_none(self):
+        before = self.two_with_one_message_id()
+        self.assertIn("Nothing to change.", self.run_command("apply", "--limit", "1")[0])
+        self.assertEqual(self.proton.subjects(), before)
+        self.assertIn("Moved 2 emails", self.run_command("apply", "--limit", "2")[0])
+        [log] = self.base.glob("applied-*.csv")
+        self.run_command("undo", str(log))
+        self.assertEqual(self.proton.subjects(), before)
 
     def test_limit_moves_at_most_that_many(self):
         self.run_command("apply", "--limit", "1")
@@ -486,7 +499,7 @@ class Labels(CommandTest):
         self.assertEqual(self.proton.subjects(), before)
         self.assertIn("Nothing to change.", out)
 
-    def test_an_email_with_a_namesake_in_sent_loses_no_label_but_can_be_removed(self):
+    def test_an_email_with_the_same_message_id_as_one_in_sent_loses_no_label_but_can_be_removed(self):
         self.mailboxes(gmail=[email("<s@sender.example>", labels=("Work",))],
                        trash=[email("<r@sender.example>")],
                        INBOX=[email("<s@sender.example>", "To myself"), email("<r@sender.example>", "Trashed")],
@@ -525,6 +538,27 @@ class Labels(CommandTest):
         self.label("Mine", "INBOX", "two")
         self.run_command("apply", "--limit", "1")
         self.assertEqual(self.labels(), {"Gmail:Work": ["one"], "Mine": ["two"]})
+
+    def test_limit_never_splits_emails_with_the_same_message_id(self):
+        self.mailboxes(gmail=[email("<same@sender.example>"), email("<other@sender.example>")],
+                       INBOX=[email("<same@sender.example>", "In inbox"), email("<other@sender.example>", "Other")],
+                       Folders__Work=[email("<same@sender.example>", "In work")])
+        for folder, subject in (("INBOX", "In inbox"), ("Folders/Work", "In work"), ("INBOX", "Other")):
+            self.label("Mine", folder, subject)
+        before = self.proton.subjects()
+        self.run_command("apply", "--limit", "1")
+        self.assertEqual(self.labels(), {"Mine": ["In inbox", "In work"]})
+
+        for log in self.base.glob("applied-*.csv"):
+            log.unlink()
+        self.proton.folders["Labels/Mine"].clear()
+        for folder, subject in (("INBOX", "In inbox"), ("Folders/Work", "In work"), ("INBOX", "Other")):
+            self.label("Mine", folder, subject)
+        self.run_command("apply", "--limit", "2")
+        self.assertEqual(self.labels(), {"Mine": ["Other"]})
+        [log] = self.base.glob("applied-*.csv")
+        self.run_command("undo", str(log))
+        self.assertEqual(self.proton.subjects(), before)
 
     def stale_labels(self):
         """One has a label Gmail does not; Old, Empty, Mine and Unused are carried by nothing afterwards or before."""

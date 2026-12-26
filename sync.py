@@ -4,8 +4,8 @@ no longer there, to Proton's Trash, and mirror Gmail's labels on the others. No 
 is permanently deleted, and Gmail is opened read-only.
 
 An email with a Proton address in To or Cc is native, and never counts as came
-through Gmail. Proton's Sent folder is only read: an email with a namesake there
-loses no label.
+through Gmail. Proton's Sent folder is only read: an email with the same Message-ID
+as one there loses no label.
 
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
