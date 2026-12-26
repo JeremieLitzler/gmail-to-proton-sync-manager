@@ -95,11 +95,16 @@ def open_proton(cfg):
     return conn
 
 
-def gmail_all_mail(conn):
+def gmail_folder(conn, flag, label):
+    """Find a Gmail system folder by its flag, as its name depends on the account's language."""
     for flags, name in list_folders(conn):
-        if "\\all" in flags:
+        if flag in flags:
             return name
-    raise Stop('Gmail "All Mail" is hidden. In Gmail: Settings > Labels > All Mail > Show in IMAP.')
+    raise Stop(f'Gmail "{label}" is hidden. In Gmail: Settings > Labels > {label} > Show in IMAP.')
+
+
+def gmail_all_mail(conn):
+    return gmail_folder(conn, "\\all", "All Mail")
 
 
 def folders_to_scan(conn, cfg):

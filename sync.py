@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Move Proton emails that came through Gmail, but are no longer in Gmail,
-to Proton's Trash. Nothing is permanently deleted, and Gmail is opened
-read-only.
+"""Move Proton emails that were trashed in Gmail, or came through Gmail but are
+no longer there, to Proton's Trash. Nothing is permanently deleted, and Gmail is
+opened read-only.
 
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
