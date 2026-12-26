@@ -1,7 +1,9 @@
 """Reading what an email says about itself."""
 from email.header import decode_header, make_header
 
-ADDRESS_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To", "X-Forwarded-To")
+# A Proton address counts only as a recipient: forwarding puts it in the delivery headers of every email.
+RECIPIENT_HEADERS = ("To", "Cc")
+ADDRESS_HEADERS = RECIPIENT_HEADERS + ("Delivered-To", "X-Original-To", "X-Forwarded-To")
 HEADER_FIELDS = "MESSAGE-ID FROM SUBJECT " + " ".join(h.upper() for h in ADDRESS_HEADERS)
 
 

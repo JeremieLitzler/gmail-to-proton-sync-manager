@@ -50,7 +50,7 @@ class CommandTest(unittest.TestCase):
                                  flags={"[Gmail]/All Mail": "\\HasNoChildren \\All",
                                         "[Gmail]/Trash": "\\HasNoChildren \\Trash",
                                         "[Gmail]/Spam": "\\HasNoChildren \\Junk"})
-        self.proton = FakeMailbox({"Trash": [], **{name.replace("__", "/").replace("_", " "): emails
+        self.proton = FakeMailbox({"Trash": [], "Sent": [], **{name.replace("__", "/").replace("_", " "): emails
                                                 for name, emails in proton.items()}})
         self.gmail_before = self.gmail.subjects()
 
@@ -218,7 +218,7 @@ class TrashAndSpam(CommandTest):
         self.assertIsNone(stopped)
         self.assertIn("In Gmail's Trash (removed): 1", out)
         self.assertEqual(self.proton.subjects(),
-                         {"INBOX": ["Both"], "Folders/Keep in Proton": ["Kept"], "Trash": ["Recent"]})
+                         {"INBOX": ["Both"], "Folders/Keep in Proton": ["Kept"], "Sent": [], "Trash": ["Recent"]})
 
 
     def test_an_email_that_stays_blocks_removal_of_every_email_with_its_message_id(self):
@@ -295,7 +295,7 @@ class ApplyAndUndo(CommandTest):
         self.assertIsNone(stopped)
         self.assertIn("Moved 2 emails", out)
         self.assertEqual(self.proton.subjects(),
-                         {"INBOX": ["Still in Gmail"], "Folders/Work": [], "Trash": ["One", "Two"]})
+                         {"INBOX": ["Still in Gmail"], "Folders/Work": [], "Sent": [], "Trash": ["One", "Two"]})
         self.assertEqual([(r["folder"], r["subject"]) for r in self.report("applied")],
                          [("INBOX", "One"), ("Folders/Work", "Two")])
 
@@ -305,11 +305,12 @@ class ApplyAndUndo(CommandTest):
         self.assertIn("Moved 2 emails back.", out)
         self.assertEqual(self.proton.subjects(), self.before)
 
-    def test_skips_an_email_that_changed_since_the_scan(self):
+    def test_skips_and_logs_an_email_that_changed_since_the_scan_and_undo_leaves_it(self):
         select = self.proton.select
 
         def select_and_swap(name, readonly=False):
-            if not readonly and name == '"INBOX"':
+            if not readonly and name == '"INBOX"' and "2" in self.proton.folders["INBOX"]:
+                self.proton._add("Trash", self.proton.folders["INBOX"]["2"])  # trashed by hand meanwhile
                 self.proton.folders["INBOX"]["2"] = email("<swapped@sender.example>", "Swapped")
             return select(name, readonly)
 
@@ -318,6 +319,12 @@ class ApplyAndUndo(CommandTest):
         self.assertIn("Skipped, changed since the scan: One", out)
         self.assertIn("Moved 1 emails", out)
         self.assertEqual(self.proton.subjects()["INBOX"], ["Still in Gmail", "Swapped"])
+        self.assertEqual([(r["action"], r["subject"]) for r in self.report("applied")],
+                         [("remove", "One"), ("remove", "Two"), ("skipped", "One")])
+
+        [log] = self.base.glob("applied-*.csv")
+        self.assertIn("Moved 1 emails back.", self.run_command("undo", str(log))[0])
+        self.assertEqual(self.proton.subjects()["Trash"], ["One"])
 
     def test_log_is_complete_before_a_crash_so_undo_works(self):
         uid = self.proton.uid
@@ -478,6 +485,20 @@ class Labels(CommandTest):
         self.assertIsNone(stopped)
         self.assertEqual(self.proton.subjects(), before)
         self.assertIn("Nothing to change.", out)
+
+    def test_an_email_with_a_namesake_in_sent_loses_no_label_but_can_be_removed(self):
+        self.mailboxes(gmail=[email("<s@sender.example>", labels=("Work",))],
+                       trash=[email("<r@sender.example>")],
+                       INBOX=[email("<s@sender.example>", "To myself"), email("<r@sender.example>", "Trashed")],
+                       Sent=[email("<s@sender.example>", "Sent copy"), email("<r@sender.example>", "Sent too")])
+        self.label("Mine", "INBOX", "To myself")
+        sent = dict(self.proton.folders["Sent"])
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels(), {"Mine": ["To myself"], "Gmail:Work": ["To myself"]})
+        self.assertEqual(self.proton.subjects()["Trash"], ["Trashed"])
+        self.assertEqual(self.proton.folders["Sent"], sent)
+        self.assertNotIn("Sent", self.proton.opened_for_writing)
 
     def test_stops_instead_of_removing_labels_when_a_read_is_incomplete(self):
         self.mail(one=("Work",))

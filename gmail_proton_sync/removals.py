@@ -6,12 +6,12 @@ from email.utils import getaddresses
 from functools import partial
 
 from .config import Stop, load_config
-from .imap import (TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder, kept_folders, move,
+from .imap import (SENT, TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder, kept_folders, move,
                    open_for_writing, open_gmail, open_proton, require_move)
 from .labels import (MIRRORED, add_labels, create_label, delete_label, mirrored_labels, proton_labels,
                      readable, remove_label, uids_by_id)
-from .messages import ADDRESS_HEADERS, HEADER_FIELDS, message_id, normalise, text
-from .report import write_csv
+from .messages import ADDRESS_HEADERS, HEADER_FIELDS, RECIPIENT_HEADERS, message_id, normalise, text
+from .report import append_csv, write_csv
 
 
 def read_ids(conn, folder, labels=None):
@@ -62,6 +62,11 @@ def report_row(action, folder, uid, date, headers, mid):
             "from": text(headers.get("From")), "subject": text(headers.get("Subject")), "message_id": mid}
 
 
+def addresses_in(headers, names):
+    values = [str(v) for name in names for v in headers.get_all(name, [])]
+    return {normalise(a) for _, a in getaddresses(values) if "@" in a}
+
+
 def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
     gmail = normalise(cfg["gmail"])
     own = {normalise(a) for a in cfg["proton_addresses"]}
@@ -77,13 +82,13 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
     for folder in folders_to_scan(proton, cfg):
         for uid, date, headers in fetch_headers(proton, all_uids(proton, folder), HEADER_FIELDS):
             mid = message_id(headers)
-            values = [str(v) for h in ADDRESS_HEADERS for v in headers.get_all(h, [])]
-            addresses = {normalise(a) for _, a in getaddresses(values) if "@" in a}
-            came_through = gmail in addresses and not addresses & own
+            addresses = addresses_in(headers, ADDRESS_HEADERS)
+            to_proton = bool(addresses_in(headers, RECIPIENT_HEADERS) & own)
+            came_through = gmail in addresses and not to_proton
             if mid and not came_through:
                 stays.add(mid)
-            emails.append((folder, uid, date, headers, mid, addresses, came_through))
-    for folder, uid, date, headers, mid, addresses, came_through in emails:
+            emails.append((folder, uid, date, headers, mid, addresses, to_proton, came_through))
+    for folder, uid, date, headers, mid, addresses, to_proton, came_through in emails:
         stats["scanned"] += 1
         if not mid:
             stats["no_id"] += 1
@@ -98,7 +103,7 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
             stats["in_spam"] += 1
         elif gmail not in addresses:
             stats["not_via_gmail"] += 1
-        elif addresses & own:
+        elif to_proton:
             stats["also_sent_to_proton"] += 1
         elif mid in stays:
             stats["same_id_stays"] += 1
@@ -107,7 +112,8 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
         else:
             stats["absent"] += 1
             removals.append(report_row("remove", folder, uid, date, headers, mid))
-    return stats, removals, labellable, stays | spam_ids
+    # A label comes off every email with the Message-ID, the copy in Sent included.
+    return stats, removals, labellable, stays | spam_ids | uids_by_id(proton, SENT).keys()
 
 
 def label_changes(proton, labellable, gmail_labels, keeps_labels):
@@ -210,7 +216,7 @@ def cmd_apply(args):
     rows = log_rows(changes)
     additions = [row for row in rows if row["action"] == "label"]
     log = write_csv("applied", [{**row, "labels": json.dumps(row["labels"])} for row in removals + rows + deletion_rows(deletions)])
-    done = remove(proton, removals)
+    done = remove(proton, removals, log)
     unlabelled = unlabel_emails(proton, [row for row in rows if row["action"] == "unlabel"])
     deleted = sum(delete_label(proton, label) for label in deletions)
     labelled = label_emails(proton, additions)
@@ -219,7 +225,7 @@ def cmd_apply(args):
           f"Removed labels from {unlabelled} emails. Deleted {deleted} labels. Log: {log}")
 
 
-def remove(proton, removals):
+def remove(proton, removals, log):
     current, done = None, 0
     for row in removals:
         if row["folder"] != current:
@@ -229,6 +235,7 @@ def remove(proton, removals):
         found = list(fetch_headers(proton, [row["uid"].encode()], "MESSAGE-ID"))
         if len(found) != 1 or message_id(found[0][2]) != row["message_id"]:
             print(f"  Skipped, changed since the scan: {row['subject']}")
+            append_csv(log, [{**row, "action": "skipped", "labels": "[]"}])  # so that undo leaves it
             continue
         move(proton, current, row["uid"], TRASH)
         done += 1
