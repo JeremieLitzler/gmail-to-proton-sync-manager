@@ -4,7 +4,7 @@ from datetime import datetime
 
 from . import config
 
-COLUMNS = ("folder", "uid", "date", "from", "subject", "message_id")
+COLUMNS = ("action", "folder", "uid", "date", "from", "subject", "message_id", "labels")
 
 
 def safe_cell(value):

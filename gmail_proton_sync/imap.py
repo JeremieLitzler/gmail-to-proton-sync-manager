@@ -59,20 +59,31 @@ def parse_meta(meta):
     return uid[1], date
 
 
-def fetch_headers(conn, uids, fields):
-    """Yield (uid, internal date, headers)."""
+def fetch(conn, uids, items):
+    """Yield (description, headers) of each email, asking for "items" in one FETCH per batch."""
     for start in range(0, len(uids), BATCH):
         chunk = b",".join(uids[start:start + BATCH]).decode()
-        data = ok(conn.uid("FETCH", chunk, f"(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS ({fields})])"),
-                  "Reading headers")
+        data = ok(conn.uid("FETCH", chunk, f"(UID INTERNALDATE {items})"), "Reading headers")
+        before = b""  # the part of a description that came before a literal, e.g. a label name
         for i, item in enumerate(data):
             if not isinstance(item, tuple):
                 continue
-            meta = item[0]
+            meta = before + item[0]
+            if not re.search(rb"BODY\[HEADER[^\]]*\] \{\d+\}$", item[0]):
+                value = item[1].decode("utf-8", "replace")
+                before = meta[:meta.rindex(b"{")] + quote(value).encode()
+                continue
+            before = b""
             if i + 1 < len(data) and isinstance(data[i + 1], bytes):
                 meta += b" " + data[i + 1]
-            uid, date = parse_meta(meta)
-            yield uid, date, message_from_bytes(item[1], policy=policy.compat32)
+            yield meta, item[1]
+
+
+def fetch_headers(conn, uids, fields):
+    """Yield (uid, internal date, headers)."""
+    for meta, raw in fetch(conn, uids, f"BODY.PEEK[HEADER.FIELDS ({fields})]"):
+        uid, date = parse_meta(meta)
+        yield uid, date, message_from_bytes(raw, policy=policy.compat32)
 
 
 def open_gmail(cfg):
@@ -121,6 +132,10 @@ def open_for_writing(conn, folder):
 
 def move(conn, source, uid, target):
     ok(conn.uid("MOVE", uid, quote(target)), f"Moving an email from {source}")
+
+
+def copy(conn, source, uids, target):
+    ok(conn.uid("COPY", uids, quote(target)), f"Copying an email from {source}")
 
 
 def require_move(conn):

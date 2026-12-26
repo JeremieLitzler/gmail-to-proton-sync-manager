@@ -4,11 +4,12 @@ import re
 
 
 def email(mid="<a@sender.example>", subject="Hello", to="me.test@gmail.com",
-          sender="shop@sender.example", date="01-Jan-2020 10:00:00 +0000"):
+          sender="shop@sender.example", date="01-Jan-2020 10:00:00 +0000", labels=()):
     headers = [f"From: {sender}", f"To: {to}", f"Subject: {subject}"]
     if mid:
         headers.append(f"Message-ID: {mid}")
-    return {"date": date, "headers": ("\r\n".join(headers) + "\r\n\r\n").encode()}
+    # labels: Gmail only, as they appear on the wire inside X-GM-LABELS (...)
+    return {"date": date, "headers": ("\r\n".join(headers) + "\r\n\r\n").encode(), "labels": labels}
 
 
 def unquote(name):
@@ -16,6 +17,8 @@ def unquote(name):
 
 
 class FakeMailbox:
+    """Proton labels are the "Labels/..." folders, which hold the same email objects as the others."""
+
     def __init__(self, folders, flags=None, capabilities="IMAP4rev1 MOVE"):
         self.folders, self.flags = {}, flags or {}
         self.capabilities = capabilities
@@ -81,13 +84,46 @@ class FakeMailbox:
             wanted = [u for u in args[0].split(",") if u in emails]
             for uid in wanted[:len(wanted) - (self.hidden_from_fetch if hides else 0)]:
                 item = emails[uid]
-                meta = f'1 (UID {uid} INTERNALDATE "{item["date"]}" BODY[HEADER] {{{len(item["headers"])}}}'
-                data += [(meta.encode(), item["headers"]), b")"]
+                meta = f'1 (UID {uid} INTERNALDATE "{item["date"]}"'.encode()
+                if "X-GM-LABELS" in args[1]:
+                    meta += b" X-GM-LABELS ("
+                    for i, label in enumerate(item["labels"]):
+                        meta += b" " if i else b""
+                        if isinstance(label, bytes):  # the server may send a name as a literal
+                            data.append((meta + b"{%d}" % len(label), label))
+                            meta = b""
+                        else:
+                            meta += label.encode()
+                    meta += b")"
+                meta += b" BODY[HEADER.FIELDS (MESSAGE-ID)] {%d}" % len(item["headers"])
+                data += [(meta, item["headers"]), b")"]
             return "OK", data
         if command == "MOVE":
             target = unquote(args[1])
             if not self.writable or target not in self.folders:
                 return "NO", [b"cannot move"]
-            self._add(target, emails.pop(args[0]))
+            item = emails.pop(args[0])
+            self._add(target, item)
+            if self.selected == "Trash":  # as Bridge does: leaving Trash loses the labels
+                for name, labelled in self.folders.items():
+                    if name.startswith("Labels/"):
+                        self.folders[name] = {u: e for u, e in labelled.items() if e is not item}
+            return "OK", [b""]
+        if command == "COPY":
+            target = unquote(args[1])
+            if target not in self.folders:
+                return "NO", [b"cannot copy"]
+            for uid in args[0].split(","):
+                if all(e is not emails[uid] for e in self.folders[target].values()):
+                    self._add(target, emails[uid])
+            return "OK", [b""]
+        if command == "STORE":
+            assert self.writable and args[1:] == ("+FLAGS", "(\\Deleted)")
+            self.deleted = set(args[0].split(","))
+            return "OK", [b""]
+        if command == "EXPUNGE":
+            assert self.writable
+            for uid in set(args[0].split(",")) & self.deleted:
+                del emails[uid]
             return "OK", [b""]
         raise AssertionError(f"unexpected IMAP command {command}")
