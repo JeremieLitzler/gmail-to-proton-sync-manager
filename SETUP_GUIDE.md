@@ -99,7 +99,7 @@ Emails without a `Message-ID` are always kept.
 
 ## How labels are mirrored
 
-An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is in `To` or `Cc`) and is still in Gmail's "All Mail" gets exactly the labels you created in Gmail. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. **Every other Proton label is taken off it, including labels you added in Proton, with or without `Gmail:`.** To keep labels of your own on such an email, move it to `Keep in Proton`.
+An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is in `To` or `Cc`) and is still in Gmail's "All Mail" gets exactly the labels you created in Gmail. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. Proton refuses names over 100 characters: `apply` skips such a label with a warning and carries on. The email stays in its Proton folder. **Every other Proton label is taken off it, including labels you added in Proton, with or without `Gmail:`.** To keep labels of your own on such an email, move it to `Keep in Proton`.
 
 Kept emails, emails sent to Proton directly and emails whose counterpart is in Gmail's Spam keep their labels. So does an email with the same `Message-ID` as one in Proton's Sent folder: it can get labels, but loses none. Sent is only read, never changed, and does not stop a removal.
 
