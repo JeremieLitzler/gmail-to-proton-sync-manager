@@ -1,6 +1,6 @@
 # Setup guide
 
-`sync.py` finds Proton emails that came through Gmail but are no longer in Gmail, and moves them to a review folder in Proton. It never deletes anything, and it opens Gmail read-only.
+`sync.py` finds Proton emails that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It never permanently deletes anything, and it opens Gmail read-only.
 
 ## Requirements
 
@@ -36,6 +36,10 @@ python sync.py setup
 
 Passwords are stored in the operating system keychain (Windows Credential Manager on Windows). The other settings are written to `config.json`.
 
+## Upgrading from the review folder
+
+Earlier versions moved emails to `Folders/Not in Gmail`. That folder is now an ordinary folder and is scanned like any other, so empty it before your first `apply`: delete what you no longer want, and move what you want to keep to `Keep in Proton`. To `undo` an earlier run, do it with the earlier version before upgrading: this version only looks in Trash. A leftover `review_folder` line in `config.json` is ignored.
+
 ## Run it
 
 1. Test both connections and list the folders that will be scanned:
@@ -66,7 +70,7 @@ Passwords are stored in the operating system keychain (Windows Credential Manage
 
    `apply` scans again instead of reading the dry-run report. If more than 50 emails would move, it stops without moving anything and tells you the `--max-moves` value to add.
 
-The emails are now in `Folders/Not in Gmail`. Review them in Proton and delete them yourself if you want to.
+The emails are now in Proton's Trash. If Proton is set to empty the Trash automatically, they are permanently deleted after that delay.
 
 ## Undo
 
@@ -76,13 +80,13 @@ Every `apply` that moves emails writes an `applied-*.csv` log. To move those ema
 python sync.py undo applied-YYYYMMDD-HHMMSS.csv
 ```
 
-Undo only finds emails that are still in the review folder.
+Undo only finds emails that are still in Proton's Trash.
 
 ## What gets moved
 
 An email is moved only if all of these are true:
 
-- It is in `INBOX`, `Archive` or one of your own folders (`Folders/...`), outside the review and keep folders.
+- It is in `INBOX`, `Archive` or one of your own folders (`Folders/...`), outside the keep folder.
 - Its `Message-ID` is not in Gmail's "All Mail". Emails archived in Gmail are still there, but emails in Gmail's Trash or Spam are not.
 - Your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header.
 - None of your Proton addresses is in those headers.
@@ -94,7 +98,6 @@ Emails without a `Message-ID` are always kept.
 
 Edit `config.json` to change these values. Running `setup` again resets them to the defaults.
 
-- `review_folder` (default `Folders/Not in Gmail`): Where emails are moved
 - `keep_folder` (default `Folders/Keep in Proton`): Folder that is never scanned
 - `grace_days` (default `7`): Emails newer than this are kept
 - `max_moves` (default `50`): `apply` stops above this number

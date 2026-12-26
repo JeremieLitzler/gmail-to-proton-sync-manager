@@ -12,6 +12,7 @@ imaplib._MAXLINE = 50_000_000  # large mailboxes return very long UID lists
 BATCH = 200
 # Only INBOX, Archive and your own folders are scanned.
 SCAN_ROOTS = ("INBOX", "Archive")
+TRASH = "Trash"  # Proton's Trash, as Bridge names it
 
 
 def ok(response, action):
@@ -102,11 +103,11 @@ def gmail_all_mail(conn):
 
 
 def folders_to_scan(conn, cfg):
-    skip = (cfg["review_folder"], cfg["keep_folder"])
+    keep = cfg["keep_folder"]
     return [name for flags, name in list_folders(conn)
             if "\\noselect" not in flags
             and (name.upper() == "INBOX" or name in SCAN_ROOTS or name.startswith("Folders/"))
-            and not any(name == s or name.startswith(s + "/") for s in skip)]
+            and name != keep and not name.startswith(keep + "/")]
 
 
 def open_for_writing(conn, folder):

@@ -1,10 +1,10 @@
-"""The dry-run and apply commands: find absent emails and move them out."""
+"""The dry-run and apply commands: find absent emails and move them to Trash."""
 from datetime import datetime, timedelta, timezone
 from email.utils import getaddresses
 
 from .config import Stop, load_config
-from .imap import (all_uids, fetch_headers, folders_to_scan, gmail_all_mail, list_folders, move, ok,
-                   open_for_writing, open_gmail, open_proton, quote, require_move)
+from .imap import (TRASH, all_uids, fetch_headers, folders_to_scan, gmail_all_mail, move, open_for_writing,
+                   open_gmail, open_proton, require_move)
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, message_id, normalise, text
 from .report import write_csv
 
@@ -99,8 +99,6 @@ def cmd_apply(args):
     if not absent:
         print("Nothing to move.")
         return
-    if cfg["review_folder"] not in [n for _, n in list_folders(proton)]:
-        ok(proton.create(quote(cfg["review_folder"])), "Creating the review folder")
     log = write_csv("applied", absent)  # written first, so undo works after a crash
     current, done = None, 0
     for row in absent:
@@ -112,7 +110,7 @@ def cmd_apply(args):
         if len(found) != 1 or message_id(found[0][2]) != row["message_id"]:
             print(f"  Skipped, changed since the scan: {row['subject']}")
             continue
-        move(proton, current, row["uid"], cfg["review_folder"])
+        move(proton, current, row["uid"], TRASH)
         done += 1
     proton.logout()
-    print(f"Moved {done} emails to {cfg['review_folder']}. Log: {log}")
+    print(f"Moved {done} emails to Trash. Log: {log}")

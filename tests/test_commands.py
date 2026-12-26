@@ -15,7 +15,6 @@ import sync
 from gmail_proton_sync import config
 from tests.fakes import FakeMailbox, email
 
-REVIEW = "Folders/Not in Gmail"
 KEEP = "Folders/Keep in Proton"
 CONFIG = {"gmail": "me.test@gmail.com", "bridge_user": "me@proton.example",
           "proton_addresses": ["me@proton.example"]}
@@ -48,8 +47,8 @@ class CommandTest(unittest.TestCase):
         """Proton folders are keyword arguments: "_" is a space, "__" a "/"."""
         self.gmail = FakeMailbox({"INBOX": [], "[Gmail]/All Mail": gmail},
                                  flags={"[Gmail]/All Mail": "\\HasNoChildren \\All"})
-        self.proton = FakeMailbox({name.replace("__", "/").replace("_", " "): emails
-                                   for name, emails in proton.items()})
+        self.proton = FakeMailbox({"Trash": [], **{name.replace("__", "/").replace("_", " "): emails
+                                                for name, emails in proton.items()}})
         self.gmail_before = self.gmail.subjects()
 
     def run_command(self, *args):
@@ -113,7 +112,7 @@ class Check(CommandTest):
     def test_lists_only_the_scanned_folders(self):
         self.mailboxes(gmail=[email()], INBOX=[email()], Archive=[], Sent=[email()], Trash=[email()],
                        Folders__Work=[email(), email("<b@sender.example>")],
-                       Folders__Keep_in_Proton=[email()], Folders__Not_in_Gmail=[email()])
+                       Folders__Keep_in_Proton=[email()])
         out, stopped = self.run_command("check")
         self.assertIsNone(stopped)
         self.assertEqual(out.splitlines(), [
@@ -210,12 +209,12 @@ class ApplyAndUndo(CommandTest):
                        Folders__Work=[email("<two@sender.example>", "Two")])
         self.before = self.proton.subjects()
 
-    def test_apply_moves_to_the_review_folder_and_undo_moves_back(self):
+    def test_apply_removes_to_trash_and_undo_puts_back_in_the_original_folder(self):
         out, stopped = self.run_command("apply")
         self.assertIsNone(stopped)
         self.assertIn("Moved 2 emails", out)
         self.assertEqual(self.proton.subjects(),
-                         {"INBOX": ["Still in Gmail"], "Folders/Work": [], REVIEW: ["One", "Two"]})
+                         {"INBOX": ["Still in Gmail"], "Folders/Work": [], "Trash": ["One", "Two"]})
         self.assertEqual([(r["folder"], r["subject"]) for r in self.report("applied")],
                          [("INBOX", "One"), ("Folders/Work", "Two")])
 
@@ -223,7 +222,7 @@ class ApplyAndUndo(CommandTest):
         out, stopped = self.run_command("undo", str(log))
         self.assertIsNone(stopped)
         self.assertIn("Moved 2 emails back.", out)
-        self.assertEqual(self.proton.subjects(), {**self.before, REVIEW: []})
+        self.assertEqual(self.proton.subjects(), self.before)
 
     def test_skips_an_email_that_changed_since_the_scan(self):
         select = self.proton.select
@@ -258,14 +257,14 @@ class ApplyAndUndo(CommandTest):
         self.proton.uid = uid
         [log] = self.base.glob("applied-*.csv")
         self.run_command("undo", str(log))
-        self.assertEqual(self.proton.subjects(), {**self.before, REVIEW: []})
+        self.assertEqual(self.proton.subjects(), self.before)
 
     def test_scans_archive(self):
         self.mailboxes(gmail=[email("<kept@sender.example>")],
                        INBOX=[email("<kept@sender.example>")],
                        Archive=[email("<gone@sender.example>", "Archived")])
         self.run_command("apply")
-        self.assertEqual(self.proton.subjects()[REVIEW], ["Archived"])
+        self.assertEqual(self.proton.subjects()["Trash"], ["Archived"])
 
     def test_undo_stops_when_bridge_cannot_move(self):
         self.run_command("apply")
@@ -278,21 +277,29 @@ class ApplyAndUndo(CommandTest):
 
     def test_limit_moves_at_most_that_many(self):
         self.run_command("apply", "--limit", "1")
-        self.assertEqual(self.proton.subjects()[REVIEW], ["One"])
+        self.assertEqual(self.proton.subjects()["Trash"], ["One"])
         self.assertEqual(len(self.report("applied")), 1)
 
     def test_max_moves_overrides_the_configured_maximum(self):
         self.configure(max_moves=1)
         _, stopped = self.run_command("apply", "--max-moves", "2")
         self.assertIsNone(stopped)
-        self.assertEqual(self.proton.subjects()[REVIEW], ["One", "Two"])
+        self.assertEqual(self.proton.subjects()["Trash"], ["One", "Two"])
 
-    def test_nothing_to_move_creates_no_folder_and_no_log(self):
+    def test_nothing_to_move_creates_no_log(self):
         self.mailboxes(gmail=[email()], INBOX=[email()])
         out, _ = self.run_command("apply")
         self.assertIn("Nothing to move.", out)
-        self.assertNotIn(REVIEW, self.proton.folders)
         self.assertIsNone(self.report("applied"))
+
+    def test_existing_config_with_a_review_folder_loads_and_that_folder_is_ordinary(self):
+        self.configure(review_folder="Folders/Not in Gmail")
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>")],
+                       Folders__Not_in_Gmail=[email("<gone@sender.example>", "Parked")])
+        _, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects()["Trash"], ["Parked"])
 
 
 if __name__ == "__main__":
