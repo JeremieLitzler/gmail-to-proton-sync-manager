@@ -3,17 +3,17 @@ import json
 
 from .config import load_config
 from .imap import TRASH, all_uids, fetch_headers, move, open_for_writing, open_proton, require_move
-from .labels import add_labels, create_label, proton_labels, remove_label, uids_by_id
+from .labels import add_labels, create_label, group_by_label, proton_labels, remove_labels, uids_by_id
 from .messages import message_id
-from .report import read_csv
+from .report import Action, read_csv
 
 
 def cmd_undo(args):
     cfg = load_config()
     rows = read_csv(args.file)
     # Logs from before labels were mirrored have neither an action nor labels.
-    skipped = {(row["folder"], row["uid"]) for row in rows if row.get("action") == "skipped"}
-    removals = [row for row in rows if row.get("action") in (None, "remove")
+    skipped = {(row["folder"], row["uid"]) for row in rows if row.get("action") == Action.SKIPPED}
+    removals = [row for row in rows if row.get("action") in (None, Action.REMOVE)
                 and (row["folder"], row["uid"]) not in skipped]
     origins = {}  # one folder per logged removal, in the order they moved
     for row in removals:
@@ -28,14 +28,10 @@ def cmd_undo(args):
         move(proton, TRASH, uid, folder)
     print(f"Moved {len(found)} emails back.")
     restore_labels(proton, rows, removals)
-    added = {}
-    for row in rows:
-        if row.get("action") == "label":
-            for label in json.loads(row["labels"]):
-                added.setdefault(label, set()).add(row["message_id"])
-    unlabelled = set()
-    for label in added.keys() & proton_labels(proton):  # one deleted since has nothing to remove
-        unlabelled |= remove_label(proton, label, added[label])
+    added = group_by_label((json.loads(row["labels"]), [row["message_id"]])
+                           for row in rows if row.get("action") == Action.LABEL)
+    existing = proton_labels(proton)  # a label deleted since has nothing to remove
+    unlabelled = remove_labels(proton, {label: mids for label, mids in added.items() if label in existing})
     print(f"Removed labels from {len(unlabelled)} emails.")
     proton.logout()
 
@@ -45,17 +41,13 @@ def restore_labels(proton, rows, removals):
 
     Every logged email found in its folder gets them, so a second undo after a crash finishes the job.
     """
-    unlabelled = [row for row in rows if row.get("action") == "unlabel"]
+    unlabelled = [row for row in rows if row.get("action") == Action.UNLABEL]
     labelled = [row for row in removals + unlabelled if json.loads(row.get("labels") or "[]")]
-    needed = {label for row in rows if row.get("action") in ("remove", "unlabel", "delete-label")
+    needed = {label for row in rows if row.get("action") in (Action.REMOVE, Action.UNLABEL, Action.DELETE_LABEL)
               for label in json.loads(row["labels"] or "[]")}
     for label in sorted(needed - proton_labels(proton)):
         create_label(proton, label)
     for folder in dict.fromkeys(row["folder"] for row in labelled):
         uids = uids_by_id(proton, folder)
-        uids_by_label = {}
-        for row in labelled:
-            if row["folder"] == folder:
-                for label in json.loads(row["labels"]):
-                    uids_by_label.setdefault(label, []).extend(uids.get(row["message_id"], []))
-        add_labels(proton, folder, uids_by_label)
+        add_labels(proton, folder, group_by_label((json.loads(row["labels"]), uids.get(row["message_id"], []))
+                                                  for row in labelled if row["folder"] == folder))

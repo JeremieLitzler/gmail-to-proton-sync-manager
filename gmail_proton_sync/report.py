@@ -1,10 +1,22 @@
 """The CSV files: the dry-run report and the log that undo reads."""
 import csv
 from datetime import datetime
+from enum import Enum
 
 from . import config
 
 COLUMNS = ("action", "folder", "uid", "date", "from", "subject", "message_id", "labels")
+
+
+class Action(str, Enum):
+    """What a row of a report or log does."""
+    REMOVE = "remove"
+    LABEL = "label"
+    UNLABEL = "unlabel"
+    DELETE_LABEL = "delete-label"
+    SKIPPED = "skipped"  # a removal apply left alone
+
+    __str__ = str.__str__  # the CSV gets the value
 
 
 def safe_cell(value):
