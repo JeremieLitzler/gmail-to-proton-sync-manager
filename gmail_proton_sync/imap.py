@@ -50,10 +50,16 @@ def all_uids(conn, folder):
     return uids
 
 
+def batches(items):
+    """Cut a list into the chunks of at most BATCH that one command takes."""
+    for start in range(0, len(items), BATCH):
+        yield items[start:start + BATCH]
+
+
 def fetch(conn, uids, items):
     """Yield (description, headers) of each email, asking for "items" in one FETCH per batch."""
-    for start in range(0, len(uids), BATCH):
-        chunk = b",".join(uids[start:start + BATCH]).decode()
+    for batch in batches(uids):
+        chunk = b",".join(batch).decode()
         data = ok(conn.uid("FETCH", chunk, f"(UID INTERNALDATE {items})"), "Reading headers")
         before = b""  # the part of a description that came before a literal, e.g. a label name
         for i, item in enumerate(data):

@@ -4,7 +4,7 @@ import re
 from typing import NamedTuple
 
 from .config import Stop
-from .imap import BATCH, all_uids, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
+from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
 from .messages import message_id
 from .report import Action
 
@@ -69,8 +69,8 @@ def add_labels(proton, folder, uids_by_label):
     """Copy emails of one folder into label folders: they keep their folder and UID."""
     open_for_writing(proton, folder)
     for label, uids in uids_by_label.items():
-        for start in range(0, len(uids), BATCH):
-            copy(proton, folder, ",".join(uids[start:start + BATCH]), label)
+        for batch in batches(uids):
+            copy(proton, folder, ",".join(batch), label)
 
 
 def remove_label(proton, label, mids):
@@ -79,8 +79,8 @@ def remove_label(proton, label, mids):
     had = mids & found.keys()
     uids = [uid for mid in had for uid in found[mid]]
     open_for_writing(proton, label)
-    for start in range(0, len(uids), BATCH):
-        chunk = ",".join(uids[start:start + BATCH])
+    for batch in batches(uids):
+        chunk = ",".join(batch)
         ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
         ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
     return had

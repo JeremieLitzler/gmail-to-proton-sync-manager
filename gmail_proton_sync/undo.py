@@ -1,11 +1,9 @@
 """The undo command."""
-import json
-
 from .config import load_config
 from .imap import TRASH, all_uids, fetch_headers, move, open_for_writing, open_proton, require_move
 from .labels import add_labels, create_label, group_by_label, proton_labels, remove_labels, uids_by_id
 from .messages import message_id
-from .report import Action, read_csv
+from .report import Action, labels_of, read_csv
 
 
 def cmd_undo(args):
@@ -28,7 +26,7 @@ def cmd_undo(args):
         move(proton, TRASH, uid, folder)
     print(f"Moved {len(found)} emails back.")
     restore_labels(proton, rows, removals)
-    added = group_by_label((json.loads(row["labels"]), [row["message_id"]])
+    added = group_by_label((labels_of(row), [row["message_id"]])
                            for row in rows if row.get("action") == Action.LABEL)
     existing = proton_labels(proton)  # a label deleted since has nothing to remove
     unlabelled = remove_labels(proton, {label: mids for label, mids in added.items() if label in existing})
@@ -42,12 +40,12 @@ def restore_labels(proton, rows, removals):
     Every logged email found in its folder gets them, so a second undo after a crash finishes the job.
     """
     unlabelled = [row for row in rows if row.get("action") == Action.UNLABEL]
-    labelled = [row for row in removals + unlabelled if json.loads(row.get("labels") or "[]")]
+    labelled = [row for row in removals + unlabelled if labels_of(row)]
     needed = {label for row in rows if row.get("action") in (Action.REMOVE, Action.UNLABEL, Action.DELETE_LABEL)
-              for label in json.loads(row["labels"] or "[]")}
+              for label in labels_of(row)}
     for label in sorted(needed - proton_labels(proton)):
         create_label(proton, label)
     for folder in dict.fromkeys(row["folder"] for row in labelled):
         uids = uids_by_id(proton, folder)
-        add_labels(proton, folder, group_by_label((json.loads(row["labels"]), uids.get(row["message_id"], []))
+        add_labels(proton, folder, group_by_label((labels_of(row), uids.get(row["message_id"], []))
                                                   for row in labelled if row["folder"] == folder))

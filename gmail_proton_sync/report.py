@@ -1,5 +1,6 @@
 """The CSV files: the dry-run report and the log that undo reads."""
 import csv
+import json
 from datetime import datetime
 from enum import Enum
 
@@ -40,9 +41,16 @@ def append_csv(path, rows):
 
 def _write_rows(writer, rows):
     for row in rows:
-        writer.writerow({**row, "from": safe_cell(row["from"]), "subject": safe_cell(row["subject"])})
+        labels = row["labels"]  # a list, or the readable text of the dry run
+        writer.writerow({**row, "from": safe_cell(row["from"]), "subject": safe_cell(row["subject"]),
+                         "labels": json.dumps(labels) if isinstance(labels, list) else labels})
 
 
 def read_csv(path):
     with open(path, newline="", encoding="utf-8-sig") as handle:
         return list(csv.DictReader(handle))
+
+
+def labels_of(row):
+    """The labels of a row read from a log. Logs from before labels were mirrored have none."""
+    return json.loads(row.get("labels") or "[]")
