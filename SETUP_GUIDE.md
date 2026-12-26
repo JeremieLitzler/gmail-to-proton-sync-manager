@@ -1,6 +1,6 @@
 # Setup guide
 
-`sync.py` finds Proton emails that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It never permanently deletes anything, and it opens Gmail read-only.
+`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It never permanently deletes anything, and it opens Gmail read-only.
 
 ## Requirements
 
@@ -11,7 +11,7 @@
 ## Prepare Gmail
 
 1. Create an app password at <https://myaccount.google.com/apppasswords>.
-2. In Gmail, open Settings > Labels and tick "Show in IMAP" for "All Mail".
+2. In Gmail, open Settings > Labels and tick "Show in IMAP" for "All Mail", "Trash" (or "Bin") and "Spam".
 3. In Gmail, open Settings > Forwarding and POP/IMAP. If "Folder size limits" is shown, select "Do not limit the number of messages in an IMAP folder". With a limit, older emails look as if they are gone from Gmail.
 
 ## Prepare Proton
@@ -84,10 +84,13 @@ Undo only finds emails that are still in Proton's Trash.
 
 ## What gets moved
 
-An email is moved only if all of these are true:
+Only `INBOX`, `Archive` and your own folders (`Folders/...`) are scanned, never the keep folder.
 
-- It is in `INBOX`, `Archive` or one of your own folders (`Folders/...`), outside the keep folder.
-- Its `Message-ID` is not in Gmail's "All Mail". Emails archived in Gmail are still there, but emails in Gmail's Trash or Spam are not.
+An email whose `Message-ID` is in Gmail's Trash is moved at once, whoever else it was sent to and however recent it is.
+
+Any other email is moved only if all of these are true:
+
+- Its `Message-ID` is neither in Gmail's "All Mail" (archived emails are still there) nor in Gmail's Spam. An email in Spam is left alone until Gmail purges it.
 - Your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header.
 - None of your Proton addresses is in those headers.
 - It is older than 7 days.
@@ -99,7 +102,7 @@ Emails without a `Message-ID` are always kept.
 Edit `config.json` to change these values. Running `setup` again resets them to the defaults.
 
 - `keep_folder` (default `Folders/Keep in Proton`): Folder that is never scanned
-- `grace_days` (default `7`): Emails newer than this are kept
+- `grace_days` (default `7`): Emails newer than this are kept, unless trashed in Gmail
 - `max_moves` (default `50`): `apply` stops above this number
 
 `config.json` and the CSV files contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
@@ -117,7 +120,8 @@ The tests use fake mailboxes and a fake keychain: they need no network, no Bridg
 ## Troubleshooting
 
 - `No config.json yet` or `No saved ... password`: Run `python sync.py setup`
-- `Gmail "All Mail" is hidden`: Tick "Show in IMAP" for "All Mail" in Gmail
+- `Gmail "All Mail" is hidden` (or `"Trash"`, `"Spam"`): Tick "Show in IMAP" for that folder in Gmail, under Settings > Labels
+- `... returned only ... emails`: Run the command again. If it keeps happening, check the folder size limit (see [Prepare Gmail](#prepare-gmail))
 - Connection refused: Start Bridge and check that `bridge_port` in `config.json` matches Bridge
 - Login failed: Run `setup` again with the Gmail app password and the Bridge password
 - `This Bridge version does not support MOVE`: Update Bridge

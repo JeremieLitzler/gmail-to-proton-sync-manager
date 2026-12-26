@@ -43,10 +43,13 @@ class CommandTest(unittest.TestCase):
     def configure(self, **changes):
         (self.base / "config.json").write_text(json.dumps({**CONFIG, **changes}), encoding="utf-8")
 
-    def mailboxes(self, gmail, **proton):
+    def mailboxes(self, gmail, trash=(), spam=(), **proton):
         """Proton folders are keyword arguments: "_" is a space, "__" a "/"."""
-        self.gmail = FakeMailbox({"INBOX": [], "[Gmail]/All Mail": gmail},
-                                 flags={"[Gmail]/All Mail": "\\HasNoChildren \\All"})
+        self.gmail = FakeMailbox({"INBOX": [], "[Gmail]/All Mail": gmail,
+                                  "[Gmail]/Trash": trash, "[Gmail]/Spam": spam},
+                                 flags={"[Gmail]/All Mail": "\\HasNoChildren \\All",
+                                        "[Gmail]/Trash": "\\HasNoChildren \\Trash",
+                                        "[Gmail]/Spam": "\\HasNoChildren \\Junk"})
         self.proton = FakeMailbox({"Trash": [], **{name.replace("__", "/").replace("_", " "): emails
                                                 for name, emails in proton.items()}})
         self.gmail_before = self.gmail.subjects()
@@ -198,6 +201,65 @@ class DryRun(CommandTest):
                      "Did not come through Gmail (kept): 1", "Also sent to a Proton address (kept): 1",
                      "Newer than 7 days (kept): 1", "No Message-ID (kept): 2", "Absent from Gmail: 1"):
             self.assertIn(line, out)
+
+
+class TrashAndSpam(CommandTest):
+    def test_removes_trashed_emails_at_once_even_if_also_sent_to_proton_but_not_kept_ones(self):
+        now = datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S +0000")
+        self.mailboxes(
+            gmail=[],
+            trash=[email("<new@sender.example>"), email("<both@sender.example>"), email("<k@sender.example>")],
+            INBOX=[email("<new@sender.example>", "Recent", date=now),
+                   email("<both@sender.example>", "Both", to="me.test@gmail.com, me@proton.example")],
+            Folders__Keep_in_Proton=[email("<k@sender.example>", "Kept")])
+        self.gmail._add("[Gmail]/All Mail", email("<other@sender.example>"))
+        self.gmail_before = self.gmail.subjects()
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertIn("In Gmail's Trash (removed): 2", out)
+        self.assertEqual(self.proton.subjects(),
+                         {"INBOX": [], "Folders/Keep in Proton": ["Kept"], "Trash": ["Both", "Recent"]})
+
+
+    def test_leaves_an_email_in_spam_until_gmail_purges_it(self):
+        self.mailboxes(gmail=[email("<kept@sender.example>")], spam=[email("<junk@sender.example>")],
+                       INBOX=[email("<kept@sender.example>", "Still in Gmail"),
+                              email("<junk@sender.example>", "In spam")])
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertIn("In Gmail's Spam (kept): 1", out)
+        self.assertEqual(self.proton.subjects()["INBOX"], ["In spam", "Still in Gmail"])
+
+        self.gmail.folders["[Gmail]/Spam"].clear()
+        self.gmail_before = self.gmail.subjects()
+        self.run_command("apply")
+        self.assertEqual(self.proton.subjects()["Trash"], ["In spam"])
+
+
+    def assert_apply_and_check_stop(self, *messages):
+        before = self.proton.subjects()
+        for command in ("apply", "check"):
+            _, stopped = self.run_command(command)
+            for message in messages:
+                self.assertIn(message, stopped or "", command)
+        self.assertEqual(self.proton.subjects(), before)
+
+    def test_stops_when_trash_or_spam_is_hidden_from_imap(self):
+        for label in ("Trash", "Spam"):
+            with self.subTest(label):
+                self.mailboxes(gmail=[email()], INBOX=[email()])
+                del self.gmail.folders[f"[Gmail]/{label}"]
+                self.gmail_before = self.gmail.subjects()
+                self.assert_apply_and_check_stop(f'"{label}" is hidden', f"Settings > Labels > {label} > Show in IMAP")
+
+    def test_stops_when_trash_or_spam_is_read_incompletely(self):
+        for label in ("Trash", "Spam"):
+            for hidden in ("hidden_from_search", "hidden_from_fetch"):
+                with self.subTest(f"{label} {hidden}"):
+                    self.mailboxes(gmail=[email()], trash=[email()], spam=[email()], INBOX=[email()])
+                    self.gmail.hidden_folder = f"[Gmail]/{label}"
+                    setattr(self.gmail, hidden, 1)
+                    self.assert_apply_and_check_stop(f"[Gmail]/{label}: ", "0 of 1 emails", "Run the command again")
 
 
 class ApplyAndUndo(CommandTest):

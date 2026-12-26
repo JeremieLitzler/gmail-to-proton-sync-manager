@@ -24,6 +24,7 @@ class FakeMailbox:
         self.opened_for_writing = []
         self.hidden_from_search = 0
         self.hidden_from_fetch = 0  # emails a FETCH silently leaves out
+        self.hidden_folder = None  # limit the two above to this folder
         for name, emails in folders.items():
             self.folders[name] = {}
             for item in emails:
@@ -72,12 +73,13 @@ class FakeMailbox:
 
     def uid(self, command, *args):
         emails = self.folders[self.selected]
+        hides = self.hidden_folder in (None, self.selected)
         if command == "SEARCH":
-            return "OK", [" ".join(list(emails)[self.hidden_from_search:]).encode()]
+            return "OK", [" ".join(list(emails)[self.hidden_from_search if hides else 0:]).encode()]
         if command == "FETCH":
             data = []
             wanted = [u for u in args[0].split(",") if u in emails]
-            for uid in wanted[:len(wanted) - self.hidden_from_fetch]:
+            for uid in wanted[:len(wanted) - (self.hidden_from_fetch if hides else 0)]:
                 item = emails[uid]
                 meta = f'1 (UID {uid} INTERNALDATE "{item["date"]}" BODY[HEADER] {{{len(item["headers"])}}}'
                 data += [(meta.encode(), item["headers"]), b")"]
