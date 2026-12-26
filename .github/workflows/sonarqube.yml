@@ -52,7 +52,5 @@ jobs:
           args: >
             -Dsonar.organization=jeremielitzler
             -Dsonar.projectKey=JeremieLitzler_gmail-to-proton-sync-manager
-            -Dsonar.sources=gmail_proton_sync,sync.py
-            -Dsonar.tests=tests
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.qualitygate.wait=true
