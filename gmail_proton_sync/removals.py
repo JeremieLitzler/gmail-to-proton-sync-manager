@@ -1,6 +1,7 @@
 """Which emails are trashed in or absent from Gmail, and moving them to Proton's Trash."""
 from datetime import datetime, timedelta, timezone
 from email import message_from_bytes, policy
+from email.message import Message
 from email.utils import getaddresses
 from typing import NamedTuple
 
@@ -11,6 +12,16 @@ from .imap import (SENT, TRASH, all_uids, fetch, fetch_headers, folders_to_scan,
 from .labels import mirrored_labels, uids_by_id
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, RECIPIENT_HEADERS, message_id, normalise, text
 from .report import Action, append_csv
+
+# The counts of the report, in print order. Captions are formatted with the config.
+CAPTIONS = {"scanned": "Scanned in Proton", "in_gmail": "Still in Gmail (kept)",
+            "trashed": "In Gmail's Trash (removed)",
+            "in_spam": "In Gmail's Spam (kept)",
+            "not_via_gmail": "Did not come through Gmail (kept)",
+            "also_sent_to_proton": "Also sent to a Proton address (kept)",
+            "same_id_stays": "Same Message-ID as an email that stays (kept)",
+            "recent": "Newer than {grace_days} days (kept)",
+            "no_id": "No Message-ID (kept)", "absent": "Absent from Gmail"}
 
 
 class FolderRead(NamedTuple):
@@ -36,6 +47,20 @@ class Comparison(NamedTuple):
     removals: list
     labellable: list
     keeps_labels: set  # Message-IDs
+
+
+class ProtonEmail(NamedTuple):
+    folder: str
+    uid: bytes
+    date: datetime  # or None
+    headers: Message
+    mid: str  # or None
+    via_gmail: bool  # the Gmail address is on it
+    to_proton: bool  # a Proton address is in To or Cc
+
+    @property
+    def came_through(self):
+        return self.via_gmail and not self.to_proton
 
 
 def read_ids(conn, folder, labels=None):
@@ -80,9 +105,10 @@ def read_gmail(cfg):
         conn.logout()
 
 
-def report_row(action, folder, uid, date, headers, mid):
-    return {"action": action, "labels": [], "folder": folder, "uid": uid.decode(), "date": date.isoformat() if date else "",
-            "from": text(headers.get("From")), "subject": text(headers.get("Subject")), "message_id": mid}
+def report_row(action, email):
+    return {"action": action, "labels": [], "folder": email.folder, "uid": email.uid.decode(),
+            "date": email.date.isoformat() if email.date else "", "from": text(email.headers.get("From")),
+            "subject": text(email.headers.get("Subject")), "message_id": email.mid}
 
 
 def addresses_in(headers, names):
@@ -90,51 +116,57 @@ def addresses_in(headers, names):
     return {normalise(a) for _, a in getaddresses(values) if "@" in a}
 
 
-def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
+def scan(proton, cfg):
+    """Return the ProtonEmail of every email in the folders to scan."""
     gmail = normalise(cfg["gmail"])
     own = {normalise(a) for a in cfg["proton_addresses"]}
+    return [ProtonEmail(folder, uid, date, headers, message_id(headers),
+                        gmail in addresses_in(headers, ADDRESS_HEADERS),
+                        bool(addresses_in(headers, RECIPIENT_HEADERS) & own))
+            for folder in folders_to_scan(proton, cfg)
+            for uid, date, headers in read_folder(proton, folder, HEADER_FIELDS)]
+
+
+def classify(email, gmail_ids, trashed_ids, spam_ids, stays, cutoff):
+    """Return the CAPTIONS key of one email. "trashed" and "absent" mean it moves."""
+    if not email.mid:
+        return "no_id"
+    if email.mid in trashed_ids and email.came_through and email.mid not in stays:  # asked for: no grace delay
+        return "trashed"
+    if email.mid in gmail_ids:
+        return "in_gmail"
+    if email.mid in spam_ids:
+        return "in_spam"
+    if not email.via_gmail:
+        return "not_via_gmail"
+    if email.to_proton:
+        return "also_sent_to_proton"
+    if email.mid in stays:
+        return "same_id_stays"
+    if email.date is None or email.date > cutoff:
+        return "recent"
+    return "absent"
+
+
+def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
     cutoff = datetime.now(timezone.utc) - timedelta(days=cfg["grace_days"])
-    stats = dict.fromkeys(("scanned", "in_gmail", "trashed", "in_spam", "absent", "not_via_gmail",
-                           "also_sent_to_proton", "same_id_stays", "recent", "no_id"), 0)
-    removals, labellable = [], []
     # Label folders only tell Message-IDs apart, so one native or kept email holds back all with its Message-ID.
-    stays, emails = set(), []
+    stays = set()
     for folder in kept_folders(proton, cfg):
         stays |= uids_by_id(proton, folder).keys()
     # Read every folder before deciding: the email that stays may be in a later one.
-    for folder in folders_to_scan(proton, cfg):
-        for uid, date, headers in read_folder(proton, folder, HEADER_FIELDS):
-            mid = message_id(headers)
-            addresses = addresses_in(headers, ADDRESS_HEADERS)
-            to_proton = bool(addresses_in(headers, RECIPIENT_HEADERS) & own)
-            came_through = gmail in addresses and not to_proton
-            if mid and not came_through:
-                stays.add(mid)
-            emails.append((folder, uid, date, headers, mid, addresses, to_proton, came_through))
-    for folder, uid, date, headers, mid, addresses, to_proton, came_through in emails:
+    emails = scan(proton, cfg)
+    stays |= {email.mid for email in emails if email.mid and not email.came_through}
+    stats = dict.fromkeys(CAPTIONS, 0)
+    removals, labellable = [], []
+    for email in emails:
+        verdict = classify(email, gmail_ids, trashed_ids, spam_ids, stays, cutoff)
         stats["scanned"] += 1
-        if not mid:
-            stats["no_id"] += 1
-        elif mid in trashed_ids and came_through and mid not in stays:  # asked for: no grace delay
-            stats["trashed"] += 1
-            removals.append(report_row(Action.REMOVE, folder, uid, date, headers, mid))
-        elif mid in gmail_ids:
-            stats["in_gmail"] += 1
-            if came_through:
-                labellable.append(report_row(Action.LABEL, folder, uid, date, headers, mid))
-        elif mid in spam_ids:
-            stats["in_spam"] += 1
-        elif gmail not in addresses:
-            stats["not_via_gmail"] += 1
-        elif to_proton:
-            stats["also_sent_to_proton"] += 1
-        elif mid in stays:
-            stats["same_id_stays"] += 1
-        elif date is None or date > cutoff:
-            stats["recent"] += 1
-        else:
-            stats["absent"] += 1
-            removals.append(report_row(Action.REMOVE, folder, uid, date, headers, mid))
+        stats[verdict] += 1
+        if verdict in ("trashed", "absent"):
+            removals.append(report_row(Action.REMOVE, email))
+        elif verdict == "in_gmail" and email.came_through:
+            labellable.append(report_row(Action.LABEL, email))
     # A label comes off every email with the Message-ID, the copy in Sent included.
     return Comparison(stats, removals, labellable, stays | spam_ids | uids_by_id(proton, SENT).keys())
 
@@ -149,7 +181,7 @@ def remove(proton, removals, log):
         found = list(fetch_headers(proton, [row["uid"].encode()], "MESSAGE-ID"))
         if len(found) != 1 or message_id(found[0][2]) != row["message_id"]:
             print(f"  Skipped, changed since the scan: {row['subject']}")
-            append_csv(log, [{**row, "action": Action.SKIPPED, "labels": "[]"}])  # so that undo leaves it
+            append_csv(log, [{**row, "action": Action.SKIPPED, "labels": []}])  # so that undo leaves it
             continue
         move(proton, current, row["uid"], TRASH)
         done += 1
