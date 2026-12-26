@@ -21,6 +21,13 @@ from gmail_proton_sync.setup import cmd_setup
 from gmail_proton_sync.undo import cmd_undo
 
 
+def count(value):
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return number
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -28,8 +35,8 @@ def main():
     sub.add_parser("check").set_defaults(run=cmd_check)
     sub.add_parser("dry-run").set_defaults(run=cmd_dry_run)
     apply = sub.add_parser("apply")
-    apply.add_argument("--limit", type=int, help="change at most this many emails, for testing")
-    apply.add_argument("--max-moves", type=int, help="stop if more emails than this would move")
+    apply.add_argument("--limit", type=count, help="change at most this many emails, for testing")
+    apply.add_argument("--max-moves", type=count, help="stop if more emails than this would move")
     apply.set_defaults(run=cmd_apply)
     undo = sub.add_parser("undo")
     undo.add_argument("file")
