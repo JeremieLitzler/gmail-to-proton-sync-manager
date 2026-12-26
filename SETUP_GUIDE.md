@@ -1,6 +1,6 @@
 # Setup guide
 
-`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It also mirrors your Gmail labels onto the emails that came through Gmail. It never permanently deletes an email, and it opens Gmail read-only.
+`sync.py` finds Proton emails that came through Gmail and that you trashed there, or that are no longer there, and moves them to Proton's Trash. It also mirrors your Gmail labels onto the emails that came through Gmail. It never permanently deletes an email, and it opens Gmail read-only.
 
 ## Requirements
 
@@ -86,7 +86,7 @@ Undo only finds removed emails that are still in Proton's Trash. Labels that `ap
 
 Only `INBOX`, `Archive` and your own folders (`Folders/...`) are scanned, never the keep folder.
 
-An email whose `Message-ID` is in Gmail's Trash is moved at once, whoever else it was sent to and however recent it is.
+An email that came through Gmail (your Gmail address is in its `To`, `Cc`, `Delivered-To`, `X-Original-To` or `X-Forwarded-To` header, none of your Proton addresses is) and whose `Message-ID` is in Gmail's Trash is moved at once, however recent it is. An email also sent to a Proton address is always kept.
 
 Any other email is moved only if all of these are true:
 
