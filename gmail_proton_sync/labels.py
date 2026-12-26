@@ -7,6 +7,7 @@ from .imap import BATCH, all_uids, copy, fetch_headers, list_folders, ok, open_f
 from .messages import message_id
 
 ROOT = "Labels/"  # Bridge shows Proton labels as folders under this one
+MIRRORED = ROOT + "Gmail:"
 ASTRING = r'"(?:[^"\\]|\\.)*"|[^\s()"]+'
 
 
@@ -20,7 +21,7 @@ def mirrored_labels(meta):
         raise Stop("Gmail sent an email without its labels")
     names = (re.sub(r"\\(.)", r"\1", n[1:-1]) if n.startswith('"') else n for n in re.findall(ASTRING, found[1]))
     # Gmail's own states (Inbox, Starred, Important...) start with a backslash.
-    return {ROOT + "Gmail:" + name.replace("/", ":") for name in names if not name.startswith("\\")}
+    return {MIRRORED + name.replace("/", ":") for name in names if not name.startswith("\\")}
 
 
 def readable(folder):
@@ -38,7 +39,10 @@ def proton_labels(proton):
 
 
 def uids_by_id(proton, folder):
-    """Return {Message-ID: [UIDs]} of a Proton folder, or stop if it cannot be read completely."""
+    """Return {Message-ID: [UIDs]} of a Proton folder, or stop if it cannot be read completely.
+
+    Emails without a Message-ID are under None, so an empty result means an empty folder.
+    """
     uids = all_uids(proton, folder)
     found, seen = {}, 0
     for uid, _, headers in fetch_headers(proton, uids, "MESSAGE-ID"):
@@ -46,7 +50,6 @@ def uids_by_id(proton, folder):
         found.setdefault(message_id(headers), []).append(uid.decode())
     if seen < len(uids):
         raise Stop(f"{folder}: the server returned only {seen} of {len(uids)} emails")
-    found.pop(None, None)
     return found
 
 
@@ -69,6 +72,15 @@ def remove_label(proton, label, mids):
         ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
         ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
     return had
+
+
+def delete_label(proton, label):
+    """Delete a label if no email carries it. Return whether it did."""
+    if all_uids(proton, label):
+        return False
+    proton.unselect()
+    ok(proton.delete(quote(label)), f"Deleting the label {readable(label)}")
+    return True
 
 
 def create_label(proton, label):

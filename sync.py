@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Move Proton emails that were trashed in Gmail, or came through Gmail but are
-no longer there, to Proton's Trash, and add Gmail's labels to the others. Nothing
+no longer there, to Proton's Trash, and mirror Gmail's labels on the others. No email
 is permanently deleted, and Gmail is opened read-only.
 
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
   check            test both connections and list the folders to be scanned
   dry-run          write a CSV report of what would change, change nothing
-  apply            move the emails to Trash and add the labels
+  apply            move the emails to Trash and mirror the labels
   undo FILE.csv    reverse the changes listed in an "applied" CSV
 """
 import argparse

@@ -118,6 +118,12 @@ def gmail_all_mail(conn):
     return gmail_folder(conn, "\\all", "All Mail")
 
 
+def kept_folders(conn, cfg):
+    keep = cfg["keep_folder"]
+    return [name for flags, name in list_folders(conn)
+            if "\\noselect" not in flags and (name == keep or name.startswith(keep + "/"))]
+
+
 def folders_to_scan(conn, cfg):
     keep = cfg["keep_folder"]
     return [name for flags, name in list_folders(conn)
