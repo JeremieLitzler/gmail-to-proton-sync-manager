@@ -351,7 +351,7 @@ class ApplyAndUndo(CommandTest):
     def test_nothing_to_move_creates_no_log(self):
         self.mailboxes(gmail=[email()], INBOX=[email()])
         out, _ = self.run_command("apply")
-        self.assertIn("Nothing to move.", out)
+        self.assertIn("Nothing to change.", out)
         self.assertIsNone(self.report("applied"))
 
     def test_existing_config_with_a_review_folder_loads_and_that_folder_is_ordinary(self):
@@ -362,6 +362,110 @@ class ApplyAndUndo(CommandTest):
         _, stopped = self.run_command("apply")
         self.assertIsNone(stopped)
         self.assertEqual(self.proton.subjects()["Trash"], ["Parked"])
+
+
+class Labels(CommandTest):
+    def mail(self, **gmail_labels):
+        """Both mailboxes hold the emails named; INBOX copies came through Gmail."""
+        self.mailboxes(gmail=[email(f"<{n}@sender.example>", n, labels=ls) for n, ls in gmail_labels.items()],
+                       INBOX=[email(f"<{n}@sender.example>", n) for n in gmail_labels])
+
+    def label(self, name, folder, subject):
+        """Give a Proton email a label."""
+        [item] = [e for e in self.proton.folders[folder].values() if b"Subject: " + subject.encode() + b"\r" in e["headers"]]
+        if f"Labels/{name}" not in self.proton.folders:
+            self.proton.create(f'"Labels/{name}"')
+        self.proton._add(f"Labels/{name}", item)
+
+    def labels(self):
+        return {name[7:]: subjects for name, subjects in self.proton.subjects().items() if name.startswith("Labels/")}
+
+    def test_apply_adds_only_user_labels_and_creates_missing_ones_leaving_the_email_in_its_folder(self):
+        self.mail(one=('"\\\\Important"', "\\Inbox", "\\Starred", "Work/Clients", '"To read"'), two=("Work/Clients",),
+                  plain=())
+        self.label("Gmail:To read", "INBOX", "one")
+        folder = dict(self.proton.folders["INBOX"])
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels(), {"Gmail:Work:Clients": ["one", "two"], "Gmail:To read": ["one"]})
+        self.assertEqual(self.proton.folders["INBOX"], folder)
+        self.assertIn("Added labels to 2 emails", out)
+        self.assertIn("Nothing to change.", self.run_command("apply")[0])
+
+    def test_reads_non_ascii_and_literal_label_names(self):
+        self.mail(one=("&AMk-cole", b'say "hi"'))
+        self.run_command("dry-run")
+        [row] = self.report("dry-run")
+        self.assertEqual(row["labels"], 'Gmail:École, Gmail:say "hi"')
+        self.run_command("apply")
+        self.assertEqual(self.labels(), {"Gmail:&AMk-cole": ["one"], 'Gmail:say "hi"': ["one"]})
+
+    def test_native_and_kept_emails_get_no_label(self):
+        self.mailboxes(
+            gmail=[email("<n@sender.example>", labels=("Work",)), email("<k@sender.example>", labels=("Work",))],
+            INBOX=[email("<n@sender.example>", "Native", to="me@proton.example")],
+            Folders__Keep_in_Proton=[email("<k@sender.example>", "Kept")])
+        out, _ = self.run_command("apply")
+        self.assertIn("Nothing to change.", out)
+        self.assertEqual(self.labels(), {})
+
+    def test_dry_run_reports_label_additions_and_changes_nothing(self):
+        self.mail(one=("Work",), two=("Work", "Home"))
+        self.label("Gmail:Work", "INBOX", "two")
+        before = self.proton.subjects()
+        out, stopped = self.run_command("dry-run")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects(), before)
+        self.assertEqual(self.proton.opened_for_writing, [])
+        self.assertEqual([(r["action"], r["subject"], r["labels"]) for r in self.report("dry-run")],
+                         [("label", "one", "Gmail:Work"), ("label", "two", "Gmail:Home")])
+        self.assertIn("Emails to get labels: 2", out)
+
+    def test_labels_do_not_count_against_the_maximum(self):
+        self.configure(max_moves=0)
+        self.mail(one=("Work",), two=("Work",))
+        _, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels(), {"Gmail:Work": ["one", "two"]})
+
+    def test_limit_counts_removals_and_label_changes(self):
+        self.mail(one=("Work",), two=("Work",))
+        self.proton._add("INBOX", email("<gone@sender.example>", "gone"))
+        self.run_command("apply", "--limit", "2")
+        self.assertEqual(self.proton.subjects()["Trash"], ["gone"])
+        self.assertEqual(self.labels(), {"Gmail:Work": ["one"]})
+
+    def test_undo_removes_added_labels_and_restores_those_of_removed_emails(self):
+        self.mail(one=("Work",))
+        self.proton._add("INBOX", email("<gone@sender.example>", "gone"))
+        self.label("Mine", "INBOX", "gone")
+        self.label("Gmail:Old", "INBOX", "gone")
+        self.label("Mine", "INBOX", "one")
+        before = self.proton.subjects()
+        self.run_command("apply")
+        [log] = self.base.glob("applied-*.csv")
+        out, stopped = self.run_command("undo", str(log))
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects(), {**before, "Labels/Gmail:Work": []})
+        self.assertIn("Removed labels from 1 emails", out)
+
+    def test_log_is_written_before_any_label_change_so_undo_works_after_a_crash(self):
+        self.mail(one=("A", "B"))
+        uid, copies = self.proton.uid, []
+
+        def drop_on_second_copy(command, *args):
+            if command == "COPY":
+                copies.append(args)
+                if len(copies) == 2:
+                    raise OSError("connection lost")
+            return uid(command, *args)
+
+        self.proton.uid = drop_on_second_copy
+        self.assertEqual(self.run_command("apply")[1], "STOPPED: connection lost")
+        self.proton.uid = uid
+        [log] = self.base.glob("applied-*.csv")
+        self.assertIsNone(self.run_command("undo", str(log))[1])
+        self.assertEqual(self.labels(), {"Gmail:A": [], "Gmail:B": []})
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Setup guide
 
-`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It never permanently deletes anything, and it opens Gmail read-only.
+`sync.py` finds Proton emails that you trashed in Gmail, or that came through Gmail but are no longer in Gmail, and moves them to Proton's Trash. It also adds your Gmail labels to the emails that came through Gmail. It never permanently deletes anything, and it opens Gmail read-only.
 
 ## Requirements
 
@@ -48,39 +48,39 @@ Earlier versions moved emails to `Folders/Not in Gmail`. That folder is now an o
    python sync.py check
    ```
 
-2. Write a report of what would move, without changing anything:
+2. Write a report of what would change, without changing anything:
 
    ```sh
    python sync.py dry-run
    ```
 
-   Open the `dry-run-*.csv` file and check that every listed email is one you no longer want in your normal folders.
+   Open the `dry-run-*.csv` file and check that every email listed with the action `remove` is one you no longer want in your normal folders, and that the labels listed with the action `label` are the ones you expect.
 
-3. Move a single email as a test, then look at it in Proton:
+3. Change a single email as a test (removals come before label changes), then look at it in Proton:
 
    ```sh
    python sync.py apply --limit 1
    ```
 
-4. Move the rest:
+4. Apply the rest:
 
    ```sh
    python sync.py apply
    ```
 
-   `apply` scans again instead of reading the dry-run report. If more than 50 emails would move, it stops without moving anything and tells you the `--max-moves` value to add.
+   `apply` scans again instead of reading the dry-run report. If more than 50 emails would move, it stops without changing anything and tells you the `--max-moves` value to add. Label changes do not count against that maximum.
 
-The emails are now in Proton's Trash. If Proton is set to empty the Trash automatically, they are permanently deleted after that delay.
+The removed emails are now in Proton's Trash. If Proton is set to empty the Trash automatically, they are permanently deleted after that delay.
 
 ## Undo
 
-Every `apply` that moves emails writes an `applied-*.csv` log. To move those emails back to their original folders:
+Every `apply` that changes something writes an `applied-*.csv` log. To move the removed emails back to their original folders with their labels, and take off the labels that run added:
 
 ```sh
 python sync.py undo applied-YYYYMMDD-HHMMSS.csv
 ```
 
-Undo only finds emails that are still in Proton's Trash.
+Undo only finds removed emails that are still in Proton's Trash. Labels that `apply` created stay in Proton, even if no email carries them any more.
 
 ## What gets moved
 
@@ -97,13 +97,17 @@ Any other email is moved only if all of these are true:
 
 Emails without a `Message-ID` are always kept.
 
+## What gets labelled
+
+An email that came through Gmail (your Gmail address is in the headers above, none of your Proton addresses is) and is still in Gmail's "All Mail" gets every label you created in Gmail that it does not have yet. Inbox, Starred, Important and categories are ignored. The label `Clients` under `Work` becomes the Proton label `Gmail:Work:Clients`, created if it is missing. The email stays in its Proton folder. Kept emails and emails sent to Proton directly are left as they are. No label is taken off.
+
 ## Settings
 
 Edit `config.json` to change these values. Running `setup` again resets them to the defaults.
 
 - `keep_folder` (default `Folders/Keep in Proton`): Folder that is never scanned
 - `grace_days` (default `7`): Emails newer than this are kept, unless trashed in Gmail
-- `max_moves` (default `50`): `apply` stops above this number
+- `max_moves` (default `50`): `apply` stops above this number of removals
 
 `config.json` and the CSV files contain your addresses, senders and subjects. `.gitignore` excludes them from git: keep it that way.
 

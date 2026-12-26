@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Move Proton emails that were trashed in Gmail, or came through Gmail but are
-no longer there, to Proton's Trash. Nothing is permanently deleted, and Gmail is
-opened read-only.
+no longer there, to Proton's Trash, and add Gmail's labels to the others. Nothing
+is permanently deleted, and Gmail is opened read-only.
 
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
   check            test both connections and list the folders to be scanned
-  dry-run          write a CSV report of what would move, change nothing
-  apply            move the emails to Trash
-  undo FILE.csv    move the emails listed in an "applied" CSV back
+  dry-run          write a CSV report of what would change, change nothing
+  apply            move the emails to Trash and add the labels
+  undo FILE.csv    reverse the changes listed in an "applied" CSV
 """
 import argparse
 import imaplib
@@ -28,7 +28,7 @@ def main():
     sub.add_parser("check").set_defaults(run=cmd_check)
     sub.add_parser("dry-run").set_defaults(run=cmd_dry_run)
     apply = sub.add_parser("apply")
-    apply.add_argument("--limit", type=int, help="move at most this many emails, for testing")
+    apply.add_argument("--limit", type=int, help="change at most this many emails, for testing")
     apply.add_argument("--max-moves", type=int, help="stop if more emails than this would move")
     apply.set_defaults(run=cmd_apply)
     undo = sub.add_parser("undo")
