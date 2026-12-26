@@ -104,6 +104,16 @@ def create_label(proton, label):
     ok(proton.create(quote(label)), f"Creating the label {readable(label)}")
 
 
+def create_or_skip(proton, label):
+    """Create a label. Return False if Proton refuses it, such as a name over 100 characters."""
+    try:
+        create_label(proton, label)
+    except Stop as error:
+        print(f"  Skipped the label {readable(label)}: {error}")
+        return False
+    return True
+
+
 def label_changes(proton, labellable, gmail_labels, keeps_labels):
     """Return the LabelChanges: the rows of the emails whose labels differ from Gmail's, and the labels as read.
 
@@ -147,8 +157,10 @@ def unlabel_emails(proton, rows):
 
 
 def label_emails(proton, additions):
+    refused = set()
     for label in sorted({label for row in additions for label in row["labels"]} - proton_labels(proton)):
-        create_label(proton, label)
+        if not create_or_skip(proton, label):
+            refused.add(label)
     done = 0
     for folder in dict.fromkeys(row["folder"] for row in additions):
         rows = [row for row in additions if row["folder"] == folder]
@@ -161,7 +173,7 @@ def label_emails(proton, additions):
             if now.get(row["uid"]) != row["message_id"]:
                 print(f"  Skipped, changed since the scan: {row['subject']}")
                 continue
-            unchanged.append(row)
-        done += len(unchanged)
-        add_labels(proton, folder, group_by_label((row["labels"], [row["uid"]]) for row in unchanged))
+            unchanged.append((set(row["labels"]) - refused, [row["uid"]]))
+        done += sum(bool(labels) for labels, _ in unchanged)
+        add_labels(proton, folder, group_by_label(unchanged))
     return done

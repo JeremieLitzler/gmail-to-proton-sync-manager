@@ -460,6 +460,15 @@ class Labels(CommandTest):
         self.assertIn("Added labels to 2 emails", out)
         self.assertIn("Nothing to change.", self.run_command("apply")[0])
 
+    def test_skips_a_label_whose_name_proton_refuses_and_adds_the_others(self):
+        long = "x" * 100
+        self.mail(one=(long, "Work"), two=(long,))
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.labels(), {"Gmail:Work": ["one"]})
+        self.assertIn(f"Skipped the label Gmail:{long}", out)
+        self.assertIn("Added labels to 1 emails", out)
+
     def test_reads_non_ascii_and_literal_label_names(self):
         self.mail(one=("&AMk-cole", b'say "hi"'))
         self.run_command("dry-run")

@@ -64,6 +64,8 @@ class FakeMailbox:
         return "OK", [f'({self.flags.get(name, "")}) "/" "{name}"'.encode() for name in self.folders]
 
     def create(self, name):
+        if len(unquote(name).removeprefix("Labels/")) > 100:  # Proton's limit
+            return "NO", [b"Name too long"]
         self.folders[unquote(name)] = {}
         return "OK", [b""]
 
