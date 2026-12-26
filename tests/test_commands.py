@@ -1,0 +1,239 @@
+import contextlib
+import csv
+import imaplib
+import io
+import json
+import sys
+import tempfile
+import types
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+import sync
+from gmail_proton_sync import config
+from tests.fakes import FakeMailbox, email
+
+REVIEW = "Folders/Not in Gmail"
+KEEP = "Folders/Keep in Proton"
+CONFIG = {"gmail": "me.test@gmail.com", "bridge_user": "me@proton.example",
+          "proton_addresses": ["me@proton.example"]}
+
+
+class CommandTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.keychain = {("proton-gmail-cleanup", "gmail:me.test@gmail.com"): "gmail-secret",
+                         ("proton-gmail-cleanup", "bridge:me@proton.example"): "bridge-secret"}
+        keyring = types.SimpleNamespace(
+            get_password=lambda service, key: self.keychain.get((service, key)),
+            set_password=lambda service, key, value: self.keychain.__setitem__((service, key), value))
+        for patcher in (mock.patch.dict(sys.modules, {"keyring": keyring}),
+                        mock.patch.object(config, "BASE", self.base),
+                        mock.patch.object(config, "CONFIG", self.base / "config.json")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.configure()
+        self.mailboxes(gmail=[email("<kept@sender.example>", "Still in Gmail")],
+                       INBOX=[email("<kept@sender.example>", "Still in Gmail"),
+                              email("<gone@sender.example>", "Gone")])
+
+    def configure(self, **changes):
+        (self.base / "config.json").write_text(json.dumps({**CONFIG, **changes}), encoding="utf-8")
+
+    def mailboxes(self, gmail, **proton):
+        """Proton folders are keyword arguments: "_" is a space, "__" a "/"."""
+        self.gmail = FakeMailbox({"INBOX": [], "[Gmail]/All Mail": gmail},
+                                 flags={"[Gmail]/All Mail": "\\HasNoChildren \\All"})
+        self.proton = FakeMailbox({name.replace("__", "/").replace("_", " "): emails
+                                   for name, emails in proton.items()})
+        self.gmail_before = self.gmail.subjects()
+
+    def run_command(self, *args):
+        """Return (printed output, stop message or None)."""
+        def connect(fake):
+            factory = lambda *a, **k: fake
+            factory.error = imaplib.IMAP4.error
+            return factory
+
+        out, stopped = io.StringIO(), None
+        with mock.patch("imaplib.IMAP4_SSL", connect(self.gmail)), \
+                mock.patch("imaplib.IMAP4", connect(self.proton)), \
+                mock.patch.object(sys, "argv", ["sync.py", *args]), contextlib.redirect_stdout(out):
+            try:
+                sync.main()
+            except SystemExit as exit_:
+                stopped = str(exit_.code)
+        self.assertEqual(self.gmail.subjects(), self.gmail_before, "Gmail must not change")
+        return out.getvalue(), stopped
+
+    def report(self, kind):
+        paths = list(self.base.glob(f"{kind}-*.csv"))
+        if not paths:
+            return None
+        with paths[0].open(newline="", encoding="utf-8-sig") as handle:
+            return list(csv.DictReader(handle))
+
+
+class Setup(CommandTest):
+    def setUp(self):
+        super().setUp()
+        (self.base / "config.json").unlink()
+        self.keychain.clear()
+
+    def answer(self, *answers):
+        for patcher in (mock.patch("builtins.input", side_effect=answers),
+                        mock.patch("getpass.getpass", side_effect=["abcd efgh", " bridge pass "])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_saves_settings_and_puts_passwords_in_the_keychain(self):
+        self.answer("new@gmail.com", "me@proton.example", "alias@proton.example, ", "")
+        _, stopped = self.run_command("setup")
+        self.assertIsNone(stopped)
+        saved = json.loads((self.base / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["proton_addresses"], ["alias@proton.example", "me@proton.example"])
+        self.assertEqual((saved["bridge_port"], saved["grace_days"], saved["max_moves"]), (1143, 7, 50))
+        self.assertEqual(self.keychain, {("proton-gmail-cleanup", "gmail:new@gmail.com"): "abcdefgh",
+                                         ("proton-gmail-cleanup", "bridge:me@proton.example"): "bridge pass"})
+
+    def test_refuses_the_gmail_address_as_a_proton_address(self):
+        self.answer("new@gmail.com", "me@proton.example", "n.ew+x@gmail.com", "")
+        _, stopped = self.run_command("setup")
+        self.assertIn("Do not list your Gmail address", stopped)
+        self.assertFalse((self.base / "config.json").exists())
+        self.assertEqual(self.keychain, {})
+
+
+class Check(CommandTest):
+    def test_lists_only_the_scanned_folders(self):
+        self.mailboxes(gmail=[email()], INBOX=[email()], Archive=[], Sent=[email()], Trash=[email()],
+                       Folders__Work=[email(), email("<b@sender.example>")],
+                       Folders__Keep_in_Proton=[email()], Folders__Not_in_Gmail=[email()])
+        out, stopped = self.run_command("check")
+        self.assertIsNone(stopped)
+        self.assertEqual(out.splitlines(), [
+            "Gmail OK: 1 emails in [Gmail]/All Mail", "Proton OK. Folders to scan:",
+            "  INBOX: 1 emails", "  Archive: 0 emails", "  Folders/Work: 2 emails"])
+
+    def test_stops_when_all_mail_is_hidden(self):
+        self.gmail.flags = {}
+        self.assertIn('"All Mail" is hidden', self.run_command("check")[1])
+
+    def test_stops_when_bridge_cannot_move(self):
+        self.proton.capabilities = "IMAP4rev1"
+        self.assertIn("does not support MOVE", self.run_command("check")[1])
+
+
+class SafetyStops(CommandTest):
+    def assert_apply_stops(self, message):
+        before = self.proton.subjects()
+        _, stopped = self.run_command("apply")
+        self.assertTrue(stopped.startswith("STOPPED: "), stopped)
+        self.assertIn(message, stopped)
+        self.assertEqual(self.proton.subjects(), before)
+        self.assertIsNone(self.report("applied"))
+
+    def test_not_configured(self):
+        (self.base / "config.json").unlink()
+        self.assert_apply_stops("No config.json yet")
+
+    def test_no_saved_password(self):
+        self.keychain.clear()
+        self.assert_apply_stops("No saved bridge password")
+
+    def test_bridge_on_another_computer(self):
+        self.configure(bridge_host="mail.example")
+        self.assert_apply_stops("bridge_host must be this computer")
+
+    def test_empty_gmail(self):
+        self.mailboxes(gmail=[], INBOX=[email()])
+        self.assert_apply_stops("Gmail returned no emails")
+
+    def test_incomplete_gmail_read(self):
+        self.gmail.hidden_from_fetch = 1
+        self.assert_apply_stops("Gmail returned only 0 of 1 emails")
+
+    def test_no_proton_email_matches_gmail(self):
+        self.mailboxes(gmail=[email("<other@sender.example>")], INBOX=[email()])
+        self.assert_apply_stops("No Proton email matched Gmail")
+
+    def test_above_the_maximum(self):
+        self.configure(max_moves=0)
+        self.assert_apply_stops("above the limit of 0")
+
+
+class DryRun(CommandTest):
+    def test_reports_only_absent_came_through_gmail_emails_and_changes_nothing(self):
+        now = datetime.now(timezone.utc).strftime("%d-%b-%Y %H:%M:%S +0000")
+        self.mailboxes(
+            gmail=[email("<kept@sender.example>")],
+            INBOX=[email("<kept@sender.example>", "Still in Gmail"),
+                   email("<gone@sender.example>", "=1+1", to="M.e.Test+shop@googlemail.com"),
+                   email("<native@sender.example>", "Native", to="me@proton.example"),
+                   email("<both@sender.example>", "Both", to="me.test@gmail.com, me+x@proton.example"),
+                   email("<new@sender.example>", "Recent", date=now),
+                   email(None, "No ID"),
+                   email("<x@protonmail.internalid>", "Invented ID")],
+            Folders__Keep_in_Proton=[email("<k@sender.example>", "Kept")])
+        before = self.proton.subjects()
+        out, stopped = self.run_command("dry-run")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects(), before)
+        [row] = self.report("dry-run")
+        self.assertEqual((row["folder"], row["subject"], row["message_id"], row["date"]),
+                         ("INBOX", "'=1+1", "<gone@sender.example>", "2020-01-01T10:00:00+00:00"))
+        for line in ("Scanned in Proton: 7", "Still in Gmail (kept): 1",
+                     "Did not come through Gmail (kept): 1", "Also sent to a Proton address (kept): 1",
+                     "Newer than 7 days (kept): 1", "No Message-ID (kept): 2", "NOT IN GMAIL: 1"):
+            self.assertIn(line, out)
+
+
+class ApplyAndUndo(CommandTest):
+    def setUp(self):
+        super().setUp()
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>", "Still in Gmail"),
+                              email("<one@sender.example>", "One")],
+                       Folders__Work=[email("<two@sender.example>", "Two")])
+        self.before = self.proton.subjects()
+
+    def test_apply_moves_to_the_review_folder_and_undo_moves_back(self):
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertIn("Moved 2 emails", out)
+        self.assertEqual(self.proton.subjects(),
+                         {"INBOX": ["Still in Gmail"], "Folders/Work": [], REVIEW: ["One", "Two"]})
+        self.assertEqual([(r["folder"], r["subject"]) for r in self.report("applied")],
+                         [("INBOX", "One"), ("Folders/Work", "Two")])
+
+        [log] = self.base.glob("applied-*.csv")
+        out, stopped = self.run_command("undo", str(log))
+        self.assertIsNone(stopped)
+        self.assertIn("Moved 2 emails back.", out)
+        self.assertEqual(self.proton.subjects(), {**self.before, REVIEW: []})
+
+    def test_limit_moves_at_most_that_many(self):
+        self.run_command("apply", "--limit", "1")
+        self.assertEqual(self.proton.subjects()[REVIEW], ["One"])
+        self.assertEqual(len(self.report("applied")), 1)
+
+    def test_max_moves_overrides_the_configured_maximum(self):
+        self.configure(max_moves=1)
+        _, stopped = self.run_command("apply", "--max-moves", "2")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.proton.subjects()[REVIEW], ["One", "Two"])
+
+    def test_nothing_to_move_creates_no_folder_and_no_log(self):
+        self.mailboxes(gmail=[email()], INBOX=[email()])
+        out, _ = self.run_command("apply")
+        self.assertIn("Nothing to move.", out)
+        self.assertNotIn(REVIEW, self.proton.folders)
+        self.assertIsNone(self.report("applied"))
+
+
+if __name__ == "__main__":
+    unittest.main()
