@@ -197,7 +197,7 @@ class DryRun(CommandTest):
                          ("INBOX", "'=1+1", "<gone@sender.example>", "2020-01-01T10:00:00+00:00"))
         for line in ("Scanned in Proton: 7", "Still in Gmail (kept): 1",
                      "Did not come through Gmail (kept): 1", "Also sent to a Proton address (kept): 1",
-                     "Newer than 7 days (kept): 1", "No Message-ID (kept): 2", "NOT IN GMAIL: 1"):
+                     "Newer than 7 days (kept): 1", "No Message-ID (kept): 2", "Absent from Gmail: 1"):
             self.assertIn(line, out)
 
 
