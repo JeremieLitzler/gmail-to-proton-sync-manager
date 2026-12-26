@@ -81,6 +81,15 @@ def fetch_headers(conn, uids, fields):
         yield uid[1], date, message_from_bytes(raw, policy=policy.compat32)
 
 
+def read_folder(conn, folder, fields):
+    """Return [(uid, internal date, headers)] of a whole folder, or stop if it cannot be read completely."""
+    uids = all_uids(conn, folder)
+    emails = list(fetch_headers(conn, uids, fields))
+    if len(emails) < len(uids):
+        raise Stop(f"{folder}: the server returned only {len(emails)} of {len(uids)} emails")
+    return emails
+
+
 def open_gmail(cfg):
     conn = imaplib.IMAP4_SSL(cfg["gmail_host"], cfg["gmail_port"],
                              ssl_context=ssl.create_default_context(), timeout=120)

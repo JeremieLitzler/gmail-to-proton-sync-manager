@@ -5,7 +5,7 @@ import re
 
 def email(mid="<a@sender.example>", subject="Hello", to="me.test@gmail.com",
           sender="shop@sender.example", date="01-Jan-2020 10:00:00 +0000", labels=()):
-    # A forwarded email carries the Proton address in these, whoever it was addressed to.
+    # A came-through-Gmail email carries the Proton address in these, whoever it was addressed to.
     headers = [f"{name}: me@proton.example" for name in ("Delivered-To", "X-Original-To", "X-Forwarded-To")]
     headers += [f"From: {sender}", f"To: {to}", f"Subject: {subject}"]
     if mid:

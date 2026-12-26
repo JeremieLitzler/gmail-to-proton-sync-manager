@@ -4,7 +4,7 @@ import re
 from typing import NamedTuple
 
 from .config import Stop
-from .imap import BATCH, all_uids, copy, fetch_headers, list_folders, ok, open_for_writing, quote
+from .imap import BATCH, all_uids, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
 from .messages import message_id
 from .report import Action
 
@@ -59,13 +59,9 @@ def uids_by_id(proton, folder):
 
     Emails without a Message-ID are under None, so an empty result means an empty folder.
     """
-    uids = all_uids(proton, folder)
-    found, seen = {}, 0
-    for uid, _, headers in fetch_headers(proton, uids, "MESSAGE-ID"):
-        seen += 1
+    found = {}
+    for uid, _, headers in read_folder(proton, folder, "MESSAGE-ID"):
         found.setdefault(message_id(headers), []).append(uid.decode())
-    if seen < len(uids):
-        raise Stop(f"{folder}: the server returned only {seen} of {len(uids)} emails")
     return found
 
 

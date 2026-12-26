@@ -6,7 +6,8 @@ from typing import NamedTuple
 
 from .config import Stop
 from .imap import (SENT, TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder,
-                   kept_folders, move, open_for_writing, open_gmail)
+                   kept_folders, move, open_for_writing, open_gmail,
+                   read_folder)
 from .labels import mirrored_labels, uids_by_id
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, RECIPIENT_HEADERS, message_id, normalise, text
 from .report import Action, append_csv
@@ -102,7 +103,7 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
         stays |= uids_by_id(proton, folder).keys()
     # Read every folder before deciding: the email that stays may be in a later one.
     for folder in folders_to_scan(proton, cfg):
-        for uid, date, headers in fetch_headers(proton, all_uids(proton, folder), HEADER_FIELDS):
+        for uid, date, headers in read_folder(proton, folder, HEADER_FIELDS):
             mid = message_id(headers)
             addresses = addresses_in(headers, ADDRESS_HEADERS)
             to_proton = bool(addresses_in(headers, RECIPIENT_HEADERS) & own)
