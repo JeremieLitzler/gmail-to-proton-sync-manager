@@ -57,12 +57,24 @@ def batches(items):
         yield items[start:start + BATCH]
 
 
-def fetch(conn, uids, items):
-    """Yield (description, headers) of each email, asking for "items" in one FETCH per batch."""
+def counted_batches(uids):
+    """batches(), showing how many emails have been read."""
     # Only on a terminal: a scheduled run's log file gets no progress lines.
     progress = len(uids) > BATCH and sys.stdout.isatty()
     done, line = 0, ""
     for batch in batches(uids):
+        yield batch
+        if progress:
+            done += len(batch)
+            line = f"  {done:,} of {len(uids):,} emails read"
+            print(f"\r{line}", end="", flush=True)
+    if progress:
+        print("\r" + " " * len(line) + "\r", end="", flush=True)
+
+
+def fetch(conn, uids, items):
+    """Yield (description, headers) of each email, asking for "items" in one FETCH per batch."""
+    for batch in counted_batches(uids):
         chunk = b",".join(batch).decode()
         data = ok(conn.uid("FETCH", chunk, f"(UID INTERNALDATE {items})"), "Reading headers")
         before = b""  # the part of a description that came before a literal, e.g. a label name
@@ -78,12 +90,6 @@ def fetch(conn, uids, items):
             if i + 1 < len(data) and isinstance(data[i + 1], bytes):
                 meta += b" " + data[i + 1]
             yield meta, item[1]
-        if progress:
-            done += len(batch)
-            line = f"  {done:,} of {len(uids):,} emails read"
-            print(f"\r{line}", end="", flush=True)
-    if progress:
-        print("\r" + " " * len(line) + "\r", end="", flush=True)
 
 
 def fetch_headers(conn, uids, fields):
