@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - ci/16-sonar-sha256 # temporary, to prove a branch analysis works
   pull_request:
     types: [opened, synchronize, reopened]
 
@@ -50,8 +51,11 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           # qualitygate.wait makes this step fail when the gate fails.
+          # The scm settings are needed because the scanner cannot read a SHA-256 repository.
           args: >
             -Dsonar.organization=jeremielitzler
             -Dsonar.projectKey=JeremieLitzler_gmail-to-proton-sync-manager
             -Dsonar.python.coverage.reportPaths=coverage.xml
             -Dsonar.qualitygate.wait=true
+            -Dsonar.scm.disabled=true
+            -Dsonar.scm.exclusions.disabled=true
