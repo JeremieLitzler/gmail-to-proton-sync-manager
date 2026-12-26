@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Move Proton emails that came through Gmail, but are no longer in Gmail,
-to a review folder in Proton. Nothing is ever deleted, and Gmail is opened
+to Proton's Trash. Nothing is permanently deleted, and Gmail is opened
 read-only.
 
 Commands:
   setup            ask for addresses and passwords (passwords go to the OS keychain)
   check            test both connections and list the folders to be scanned
   dry-run          write a CSV report of what would move, change nothing
-  apply            move the emails to the review folder
+  apply            move the emails to Trash
   undo FILE.csv    move the emails listed in an "applied" CSV back
 """
 import argparse

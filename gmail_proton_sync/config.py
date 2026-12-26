@@ -10,7 +10,6 @@ DEFAULTS = {
     "gmail_port": 993,
     "bridge_host": "127.0.0.1",
     "bridge_port": 1143,
-    "review_folder": "Folders/Not in Gmail",
     "keep_folder": "Folders/Keep in Proton",
     "grace_days": 7,
     "max_moves": 50,
