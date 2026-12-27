@@ -49,6 +49,8 @@ def main():
     try:
         args.run(args)
     except (Stop, imaplib.IMAP4.error, OSError) as error:
+        if sys.stdout.isatty():
+            print(" " * 60, end="\r", flush=True)  # a progress line may be left
         sys.exit(f"STOPPED: {error}")
 
 
