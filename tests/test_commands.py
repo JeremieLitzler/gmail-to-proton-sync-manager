@@ -525,6 +525,72 @@ class Progress(CommandTest):
         self.assertIn("1 of 2 emails read · 0 of 1 labels taken off", out)
 
 
+class ServerErrors(CommandTest):
+    BAD_GATEWAY = ("NO", [b"502 PUT https://mail-api.proton.me/x: 502 Bad Gateway (Code=0, Status=502)"])
+
+    def setUp(self):
+        super().setUp()
+        self.fill()
+        patcher = mock.patch("time.sleep")
+        self.sleep = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fill(self):
+        """One email to remove, one to relabel: the run moves, takes off, deletes, creates and copies."""
+        self.mailboxes(gmail=[email("<a@sender.example>", "a", labels=["New"])],
+                       INBOX=[email("<a@sender.example>", "a"), email("<gone@sender.example>", "gone")])
+        self.proton.create('"Labels/Gmail:Old"')
+        self.proton._add("Labels/Gmail:Old", next(iter(self.proton.folders["INBOX"].values())))
+
+    def waits(self):
+        return [call.args[0] for call in self.sleep.call_args_list]
+
+    def failing(self, method, command=None, times=1, answer=BAD_GATEWAY, does_it_anyway=False):
+        """Make the first "times" calls of a fake Proton command answer with an error."""
+        real, left = getattr(self.proton, method), [times]
+
+        def fake(*args):
+            if (command is None or args[0] == command) and left[0]:
+                left[0] -= 1
+                if does_it_anyway:
+                    real(*args)
+                return answer
+            return real(*args)
+
+        return mock.patch.object(self.proton, method, fake)
+
+    def assert_synced(self):
+        self.assertEqual({name: subjects for name, subjects in self.proton.subjects().items()
+                          if name in ("INBOX", "Trash") or name.startswith("Labels/")},
+                         {"INBOX": ["a"], "Trash": ["gone"], "Labels/Gmail:New": ["a"]})
+
+    def test_retries_every_command_that_changes_proton(self):
+        for method, command in (("uid", "MOVE"), ("uid", "STORE"), ("uid", "EXPUNGE"), ("uid", "COPY"),
+                                ("create", None), ("delete", None)):
+            for does_it_anyway in (False, True):
+                with self.subTest(command or method, does_it_anyway=does_it_anyway):
+                    self.fill()
+                    self.sleep.reset_mock()
+                    with self.failing(method, command, does_it_anyway=does_it_anyway):
+                        out, stopped = self.run_command("apply")
+                    self.assertIsNone(stopped)
+                    self.assertIn("trying again in 5 seconds", out)
+                    self.assertEqual(self.waits(), [5])
+                    self.assert_synced()
+
+    def test_stops_after_five_tries(self):
+        with self.failing("uid", "EXPUNGE", times=5):
+            _, stopped = self.run_command("apply")
+        self.assertIn("502 Bad Gateway", stopped)
+        self.assertEqual(self.waits(), [5, 15, 30, 60])
+
+    def test_stops_at_once_on_another_error(self):
+        with self.failing("uid", "MOVE", answer=("NO", [b"422 Unprocessable (Code=2001, Status=422)"])):
+            _, stopped = self.run_command("apply")
+        self.assertIn("422", stopped)
+        self.assertEqual(self.waits(), [])
+
+
 class Labels(CommandTest):
     def mail(self, **gmail_labels):
         """Both mailboxes hold the emails named; INBOX ones came through Gmail."""
