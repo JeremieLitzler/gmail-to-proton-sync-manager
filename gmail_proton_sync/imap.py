@@ -15,6 +15,8 @@ BATCH = 200
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
 SENT = "Sent"  # Proton's Sent, as Bridge names it
+WIDTH = 80  # of a progress line
+step = ""  # the progress of the change step under way, which the read counter repeats
 
 
 def ok(response, action):
@@ -57,31 +59,57 @@ def batches(items):
         yield items[start:start + BATCH]
 
 
-def progress(total, done_what):
-    """Return a function that adds to a "done of total" line, shown until the total is reached."""
+def clear_line():
+    """Erase the progress line, before the run prints something else or stops."""
+    global step
+    step = ""
+    if sys.stdout.isatty():
+        print(" " * WIDTH, end="\r", flush=True)
+
+
+def say(message):
+    """Print a message that can come in the middle of a change step."""
+    if sys.stdout.isatty():
+        print(" " * WIDTH, end="\r")
+    print(message)
+
+
+def progress(total, done_what, is_step=True):
+    """Return a function that adds to a "done of total" line, shown until the total is reached.
+
+    A change step shows its line from the start.
+    """
     # Only on a terminal: a scheduled run's log file gets no progress lines.
     shown, done = sys.stdout.isatty(), 0
 
     def add(count):
+        global step
         nonlocal done
         done += count
-        if shown:
-            # The cursor goes back to the start and the padding covers a longer line.
-            line = f"  {done:,} of {total:,} {done_what}"
-            print(f"{line:<60}", end="\r", flush=True)
-            if done >= total:
-                print(" " * 60, end="\r", flush=True)
+        if not shown or not total:
+            return
+        line = f"{done:,} of {total:,} {done_what}"
+        if is_step:
+            step = line if done < total else ""
+        elif step:
+            line += f" · {step}"
+        # The cursor goes back to the start and the padding covers a longer line.
+        print(f"{'  ' + line:<{WIDTH}}", end="\r", flush=True)
+        if done >= total:
+            print(" " * WIDTH, end="\r", flush=True)
 
+    if is_step:
+        add(0)
     return add
 
 
 def counted_batches(uids):
     """batches(), showing how many emails have been read."""
-    read = progress(len(uids), "emails read") if len(uids) > BATCH else None
+    count_read = progress(len(uids), "emails read", is_step=False) if len(uids) > BATCH else None
     for batch in batches(uids):
         yield batch
-        if read:
-            read(len(batch))
+        if count_read:
+            count_read(len(batch))
 
 
 def fetch(conn, uids, items):

@@ -321,7 +321,7 @@ class ApplyAndUndo(CommandTest):
 
         self.proton.select = select_and_swap
         out, _ = self.run_command("apply")
-        self.assertIn("Skipped, changed since the scan: One", out)
+        self.assertIn("Skipped, changed since the scan: One\n", out)  # no padding in a log
         self.assertIn("Moved 1 emails", out)
         self.assertEqual(self.proton.subjects()["INBOX"], ["Still in Gmail", "Swapped"])
         self.assertEqual([(r["action"], r["subject"]) for r in self.report("applied")],
@@ -447,11 +447,11 @@ class Progress(CommandTest):
                                INBOX=[email("<kept@sender.example>"), email("<one@sender.example>"),
                                       email("<two@sender.example>")])
                 out = self.run_command("apply", terminal=terminal)[0]
-                for line in ("1 of 2 emails moved to Trash", "2 of 2 emails moved to Trash"):
+                for line in (f"{done} of 2 emails moved to Trash" for done in (0, 1, 2)):
                     (self.assertIn if terminal else self.assertNotIn)(line, out)
 
     def test_counts_the_label_changes_on_a_terminal_only(self):
-        lines = [f"{done} of 2 {what}" for done in (1, 2)
+        lines = [f"{done} of 2 {what}" for done in (0, 1, 2)
                  for what in ("labels taken off", "labels deleted", "labels created", "labels added to emails")]
         for terminal in (True, False):
             with self.subTest(terminal=terminal):
@@ -482,7 +482,7 @@ class Progress(CommandTest):
         with mock.patch.object(self.proton, "uid", fail_second_move):
             out, stopped = self.run_command("apply", terminal=True)
         self.assertIn("STOPPED", stopped)
-        self.assertTrue(out.endswith(" " * 60 + "\r"), repr(out[-80:]))
+        self.assertTrue(out.endswith(" " * 80 + "\r"), repr(out[-80:]))
 
     def test_takes_labels_off_at_most_a_batch_of_emails_at_a_time(self):
         self.mailboxes(gmail=[email("<a@sender.example>")], INBOX=[email("<a@sender.example>")])
@@ -497,8 +497,10 @@ class Progress(CommandTest):
             return real(command, *args)
 
         with mock.patch("gmail_proton_sync.imap.BATCH", 1), mock.patch.object(self.proton, "uid", spy):
-            self.assertIsNone(self.run_command("apply")[1])
+            out, stopped = self.run_command("apply", terminal=True)
+        self.assertIsNone(stopped)
         self.assertEqual([len(uids.split(",")) for uids in stored], [1, 1])
+        self.assertIn("1 of 2 emails read · 0 of 1 labels taken off", out)
 
 
 class Labels(CommandTest):
