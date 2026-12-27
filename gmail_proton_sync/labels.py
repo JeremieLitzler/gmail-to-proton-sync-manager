@@ -4,7 +4,7 @@ import re
 from typing import NamedTuple
 
 from .config import Stop
-from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
+from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, progress, quote, read_folder
 from .messages import message_id
 from .report import Action
 
@@ -65,30 +65,34 @@ def uids_by_id(proton, folder):
     return found
 
 
-def add_labels(proton, folder, uids_by_label):
+def add_labels(proton, folder, uids_by_label, added=lambda count: None):
     """Copy emails of one folder into label folders: they keep their folder and UID."""
     open_for_writing(proton, folder)
     for label, uids in uids_by_label.items():
         for batch in batches(uids):
             copy(proton, folder, ",".join(batch), label)
+            added(len(batch))
 
 
-def remove_label(proton, label, mids):
+def remove_label(proton, label, mids, taken_off):
     """Take a label off emails. Return the Message-IDs that had it."""
     found = uids_by_id(proton, label)
     had = mids & found.keys()
-    uids = [uid for mid in had for uid in found[mid]]
     open_for_writing(proton, label)
-    for batch in batches(uids):
-        chunk = ",".join(batch)
-        ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
-        ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
+    taken_off(0)  # reading the label may have cleared the line
+    # Cut by Message-ID, not by UID, so that the count reaches its total.
+    for batch in batches(sorted(mids)):
+        chunk = ",".join(uid for mid in batch for uid in found.get(mid, []))
+        if chunk:
+            ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
+            ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
+        taken_off(len(batch))
     return had
 
 
-def remove_labels(proton, mids_by_label):
+def remove_labels(proton, mids_by_label, taken_off=lambda count: None):
     """Take labels off emails. Return the Message-IDs that had one."""
-    return set().union(*(remove_label(proton, label, set(mids)) for label, mids in mids_by_label.items()))
+    return set().union(*(remove_label(proton, label, set(mids), taken_off) for label, mids in mids_by_label.items()))
 
 
 def delete_label(proton, label):
@@ -109,7 +113,7 @@ def create_or_skip(proton, label):
     try:
         create_label(proton, label)
     except Stop as error:
-        print(f"  Skipped the label {readable(label)}: {error}")
+        print(f"  Skipped the label {readable(label)}: {error}".ljust(60))
         return False
     return True
 
@@ -153,15 +157,21 @@ def log_rows(changes):
 
 
 def unlabel_emails(proton, rows):
-    return len(remove_labels(proton, group_by_label((row["labels"], [row["message_id"]]) for row in rows)))
+    mids_by_label = group_by_label((row["labels"], [row["message_id"]]) for row in rows)
+    total = sum(len(set(mids)) for mids in mids_by_label.values())
+    return len(remove_labels(proton, mids_by_label, progress(total, "labels taken off")))
 
 
 def label_emails(proton, additions):
     refused = set()
-    for label in sorted({label for row in additions for label in row["labels"]} - proton_labels(proton)):
+    new = sorted({label for row in additions for label in row["labels"]} - proton_labels(proton))
+    created = progress(len(new), "labels created")
+    for label in new:
         if not create_or_skip(proton, label):
             refused.add(label)
+        created(1)
     done = 0
+    added = progress(sum(len(row["labels"]) for row in additions), "labels added to emails")
     for folder in dict.fromkeys(row["folder"] for row in additions):
         rows = [row for row in additions if row["folder"] == folder]
         open_for_writing(proton, folder)
@@ -171,9 +181,11 @@ def label_emails(proton, additions):
         unchanged = []
         for row in rows:
             if now.get(row["uid"]) != row["message_id"]:
-                print(f"  Skipped, changed since the scan: {row['subject']}")
+                print(f"  Skipped, changed since the scan: {row['subject']}".ljust(60))
                 continue
             unchanged.append((set(row["labels"]) - refused, [row["uid"]]))
         done += sum(bool(labels) for labels, _ in unchanged)
-        add_labels(proton, folder, group_by_label(unchanged))
+        # Skipped emails and refused labels count too, so that the count reaches its total.
+        added(sum(len(row["labels"]) for row in rows) - sum(len(labels) for labels, _ in unchanged))
+        add_labels(proton, folder, group_by_label(unchanged), added)
     return done

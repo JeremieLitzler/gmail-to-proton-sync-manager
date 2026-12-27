@@ -57,19 +57,31 @@ def batches(items):
         yield items[start:start + BATCH]
 
 
+def progress(total, done_what):
+    """Return a function that adds to a "done of total" line, shown until the total is reached."""
+    # Only on a terminal: a scheduled run's log file gets no progress lines.
+    shown, done = sys.stdout.isatty(), 0
+
+    def add(count):
+        nonlocal done
+        done += count
+        if shown:
+            # The cursor goes back to the start and the padding covers a longer line.
+            line = f"  {done:,} of {total:,} {done_what}"
+            print(f"{line:<60}", end="\r", flush=True)
+            if done >= total:
+                print(" " * 60, end="\r", flush=True)
+
+    return add
+
+
 def counted_batches(uids):
     """batches(), showing how many emails have been read."""
-    # Only on a terminal: a scheduled run's log file gets no progress lines.
-    progress = len(uids) > BATCH and sys.stdout.isatty()
-    done, line = 0, ""
+    read = progress(len(uids), "emails read") if len(uids) > BATCH else None
     for batch in batches(uids):
         yield batch
-        if progress:
-            done += len(batch)
-            line = f"  {done:,} of {len(uids):,} emails read"
-            print(f"\r{line}", end="", flush=True)
-    if progress:
-        print("\r" + " " * len(line) + "\r", end="", flush=True)
+        if read:
+            read(len(batch))
 
 
 def fetch(conn, uids, items):
