@@ -441,6 +441,33 @@ class Progress(CommandTest):
             self.assertNotIn("emails read", self.run_command("dry-run")[0])
 
 
+    def test_counts_the_emails_moved_to_trash_on_a_terminal_only(self):
+        for terminal in (True, False):
+            with self.subTest(terminal=terminal):
+                self.mailboxes(gmail=[email("<kept@sender.example>")],
+                               INBOX=[email("<kept@sender.example>"), email("<one@sender.example>"),
+                                      email("<two@sender.example>")])
+                out = self.run_command("apply", terminal=terminal)[0]
+                for line in ("1 of 2 emails moved to Trash", "2 of 2 emails moved to Trash"):
+                    (self.assertIn if terminal else self.assertNotIn)(line, out)
+
+    def test_counts_the_label_changes_on_a_terminal_only(self):
+        lines = ("1 of 2 labels taken off", "1 of 2 labels deleted", "1 of 2 labels created",
+                 "1 of 2 labels added to emails")
+        for terminal in (True, False):
+            with self.subTest(terminal=terminal):
+                self.mailboxes(gmail=[email("<a@sender.example>", labels=["New", "Newer"])],
+                               INBOX=[email("<a@sender.example>")])
+                for name in ("Labels/Gmail:Old", "Labels/Gmail:Older"):
+                    self.proton.create(f'"{name}"')
+                    self.proton._add(name, next(iter(self.proton.folders["INBOX"].values())))
+                with mock.patch("gmail_proton_sync.imap.BATCH", 1):
+                    out, stopped = self.run_command("apply", terminal=terminal)
+                self.assertIsNone(stopped)
+                for line in lines:
+                    (self.assertIn if terminal else self.assertNotIn)(line, out)
+
+
 class Labels(CommandTest):
     def mail(self, **gmail_labels):
         """Both mailboxes hold the emails named; INBOX ones came through Gmail."""

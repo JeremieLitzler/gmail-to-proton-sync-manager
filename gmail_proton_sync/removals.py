@@ -8,7 +8,7 @@ from typing import NamedTuple
 from .config import Stop
 from .imap import (SENT, TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder,
                    kept_folders, move, open_for_writing, open_gmail,
-                   read_folder)
+                   progress, read_folder)
 from .labels import mirrored_labels, uids_by_id
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, RECIPIENT_HEADERS, message_id, normalise, text
 from .report import Action, append_csv
@@ -173,6 +173,7 @@ def compare(cfg, proton, gmail_ids, trashed_ids, spam_ids):
 
 def remove(proton, removals, log):
     current, done = None, 0
+    moved = progress(len(removals), "emails moved to Trash")
     for row in removals:
         if row["folder"] != current:
             current = row["folder"]
@@ -180,9 +181,10 @@ def remove(proton, removals, log):
         # Check again that this UID is still the same email.
         found = list(fetch_headers(proton, [row["uid"].encode()], "MESSAGE-ID"))
         if len(found) != 1 or message_id(found[0][2]) != row["message_id"]:
-            print(f"  Skipped, changed since the scan: {row['subject']}")
+            print(f"  Skipped, changed since the scan: {row['subject']}".ljust(60))
             append_csv(log, [{**row, "action": Action.SKIPPED, "labels": []}])  # so that undo leaves it
-            continue
-        move(proton, current, row["uid"], TRASH)
-        done += 1
+        else:
+            move(proton, current, row["uid"], TRASH)
+            done += 1
+        moved(1)
     return done
