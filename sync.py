@@ -21,7 +21,7 @@ import sys
 from gmail_proton_sync.apply import cmd_apply, cmd_dry_run
 from gmail_proton_sync.check import cmd_check
 from gmail_proton_sync.config import Stop
-from gmail_proton_sync.imap import clear_line
+from gmail_proton_sync.progress import clear_line
 from gmail_proton_sync.setup import cmd_setup
 from gmail_proton_sync.undo import cmd_undo
 

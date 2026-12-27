@@ -8,9 +8,10 @@ from typing import NamedTuple
 from .config import Stop
 from .imap import (SENT, TRASH, all_uids, fetch, fetch_headers, folders_to_scan, gmail_all_mail, gmail_folder,
                    kept_folders, move, open_for_writing, open_gmail,
-                   progress, read_folder, say)
+                   read_folder)
 from .labels import mirrored_labels, uids_by_id
 from .messages import ADDRESS_HEADERS, HEADER_FIELDS, RECIPIENT_HEADERS, message_id, normalise, text
+from .progress import progress, say
 from .report import Action, append_csv
 
 # The counts of the report, in print order. Captions are formatted with the config.

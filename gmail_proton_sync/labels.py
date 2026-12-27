@@ -4,8 +4,9 @@ import re
 from typing import NamedTuple
 
 from .config import Stop
-from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, progress, quote, read_folder, say
+from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
 from .messages import message_id
+from .progress import progress, say
 from .report import Action
 
 ROOT = "Labels/"  # Bridge shows Proton labels as folders under this one

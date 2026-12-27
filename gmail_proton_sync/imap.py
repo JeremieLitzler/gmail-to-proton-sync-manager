@@ -1,13 +1,12 @@
 """Gmail and Proton Bridge connections and folders."""
 import imaplib
 import re
-import shutil
 import ssl
-import sys
 from datetime import datetime
 from email import message_from_bytes, policy
 
 from .config import Stop, password
+from .progress import progress
 
 imaplib._MAXLINE = 50_000_000  # large mailboxes return very long UID lists
 
@@ -16,8 +15,6 @@ BATCH = 200
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
 SENT = "Sent"  # Proton's Sent, as Bridge names it
-WIDTH = 80  # of a progress line, on a terminal wide enough
-step = ""  # the progress of the change step under way, which the read counter repeats
 
 
 def ok(response, action):
@@ -58,56 +55,6 @@ def batches(items):
     """Cut a list into the chunks of at most BATCH that one command takes."""
     for start in range(0, len(items), BATCH):
         yield items[start:start + BATCH]
-
-
-def width():
-    """WIDTH, or less on a narrow terminal, where a full line would wrap."""
-    return min(WIDTH, shutil.get_terminal_size().columns - 1)
-
-
-def clear_line():
-    """Erase the progress line, before the run prints something else or stops."""
-    global step
-    step = ""
-    if sys.stdout.isatty():
-        print(" " * width(), end="\r", flush=True)
-
-
-def say(message):
-    """Print a message that can come in the middle of a change step."""
-    if sys.stdout.isatty():
-        print(" " * width(), end="\r")
-    print(message)
-
-
-def progress(total, done_what, is_step=True):
-    """Return a function that adds to a "done of total" line, shown until the total is reached.
-
-    A change step shows its line from the start.
-    """
-    # Only on a terminal: a scheduled run's log file gets no progress lines.
-    shown, done = sys.stdout.isatty(), 0
-
-    def add(count):
-        global step
-        nonlocal done
-        done += count
-        if not shown or not total:
-            return
-        line = f"{done:,} of {total:,} {done_what}"
-        if is_step:
-            step = line if done < total else ""
-        elif step:
-            line += f" · {step}"
-        # The cursor goes back to the start and the padding covers a longer line.
-        size = width()
-        print(f"{'  ' + line:<{size}.{size}}", end="\r", flush=True)
-        if done >= total:
-            print(" " * size, end="\r", flush=True)
-
-    if is_step:
-        add(0)
-    return add
 
 
 def counted_batches(uids):
