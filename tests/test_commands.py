@@ -482,7 +482,29 @@ class Progress(CommandTest):
         with mock.patch.object(self.proton, "uid", fail_second_move):
             out, stopped = self.run_command("apply", terminal=True)
         self.assertIn("STOPPED", stopped)
-        self.assertTrue(out.endswith(" " * 80 + "\r"), repr(out[-80:]))
+        self.assertTrue(out.endswith(" " * 79 + "\r"), repr(out[-80:]))
+
+    def test_keeps_the_progress_line_inside_a_narrow_terminal(self):
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>"), email("<one@sender.example>")])
+        with mock.patch.dict("os.environ", {"COLUMNS": "20"}):
+            out = self.run_command("apply", terminal=True)[0]
+        self.assertIn("0 of 1 emails", out)
+        self.assertEqual({len(part) for part in out.split("\r")[:-1] if "\n" not in part}, {19})
+
+    def test_clears_the_progress_line_on_ctrl_c(self):
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>"), email("<one@sender.example>")])
+        real = self.proton.uid
+
+        def interrupt(command, *args):
+            if command == "MOVE":
+                raise KeyboardInterrupt
+            return real(command, *args)
+
+        with mock.patch.object(self.proton, "uid", interrupt), mock.patch("sync.clear_line") as clear:
+            self.assertRaises(KeyboardInterrupt, self.run_command, "apply")
+        clear.assert_called_once()
 
     def test_takes_labels_off_at_most_a_batch_of_emails_at_a_time(self):
         self.mailboxes(gmail=[email("<a@sender.example>")], INBOX=[email("<a@sender.example>")])

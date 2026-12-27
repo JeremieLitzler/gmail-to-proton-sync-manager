@@ -1,6 +1,7 @@
 """Gmail and Proton Bridge connections and folders."""
 import imaplib
 import re
+import shutil
 import ssl
 import sys
 from datetime import datetime
@@ -15,7 +16,7 @@ BATCH = 200
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
 SENT = "Sent"  # Proton's Sent, as Bridge names it
-WIDTH = 80  # of a progress line
+WIDTH = 80  # of a progress line, on a terminal wide enough
 step = ""  # the progress of the change step under way, which the read counter repeats
 
 
@@ -59,18 +60,23 @@ def batches(items):
         yield items[start:start + BATCH]
 
 
+def width():
+    """WIDTH, or less on a narrow terminal, where a full line would wrap."""
+    return min(WIDTH, shutil.get_terminal_size().columns - 1)
+
+
 def clear_line():
     """Erase the progress line, before the run prints something else or stops."""
     global step
     step = ""
     if sys.stdout.isatty():
-        print(" " * WIDTH, end="\r", flush=True)
+        print(" " * width(), end="\r", flush=True)
 
 
 def say(message):
     """Print a message that can come in the middle of a change step."""
     if sys.stdout.isatty():
-        print(" " * WIDTH, end="\r")
+        print(" " * width(), end="\r")
     print(message)
 
 
@@ -94,9 +100,10 @@ def progress(total, done_what, is_step=True):
         elif step:
             line += f" · {step}"
         # The cursor goes back to the start and the padding covers a longer line.
-        print(f"{'  ' + line:<{WIDTH}}", end="\r", flush=True)
+        size = width()
+        print(f"{'  ' + line:<{size}.{size}}", end="\r", flush=True)
         if done >= total:
-            print(" " * WIDTH, end="\r", flush=True)
+            print(" " * size, end="\r", flush=True)
 
     if is_step:
         add(0)
