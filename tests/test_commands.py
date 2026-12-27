@@ -440,7 +440,6 @@ class Progress(CommandTest):
             self.assertIn("1 of 2 emails read", self.run_command("dry-run", terminal=True)[0])
             self.assertNotIn("emails read", self.run_command("dry-run")[0])
 
-
     def test_counts_the_emails_moved_to_trash_on_a_terminal_only(self):
         for terminal in (True, False):
             with self.subTest(terminal=terminal):
@@ -452,8 +451,8 @@ class Progress(CommandTest):
                     (self.assertIn if terminal else self.assertNotIn)(line, out)
 
     def test_counts_the_label_changes_on_a_terminal_only(self):
-        lines = ("1 of 2 labels taken off", "1 of 2 labels deleted", "1 of 2 labels created",
-                 "1 of 2 labels added to emails")
+        lines = [f"{done} of 2 {what}" for done in (1, 2)
+                 for what in ("labels taken off", "labels deleted", "labels created", "labels added to emails")]
         for terminal in (True, False):
             with self.subTest(terminal=terminal):
                 self.mailboxes(gmail=[email("<a@sender.example>", labels=["New", "Newer"])],
@@ -466,6 +465,40 @@ class Progress(CommandTest):
                 self.assertIsNone(stopped)
                 for line in lines:
                     (self.assertIn if terminal else self.assertNotIn)(line, out)
+
+    def test_clears_the_progress_line_before_a_stop_message(self):
+        self.mailboxes(gmail=[email("<kept@sender.example>")],
+                       INBOX=[email("<kept@sender.example>"), email("<one@sender.example>"),
+                              email("<two@sender.example>")])
+        real, moves = self.proton.uid, []
+
+        def fail_second_move(command, *args):
+            if command == "MOVE":
+                moves.append(args)
+                if len(moves) > 1:
+                    return "NO", [b"refused"]
+            return real(command, *args)
+
+        with mock.patch.object(self.proton, "uid", fail_second_move):
+            out, stopped = self.run_command("apply", terminal=True)
+        self.assertIn("STOPPED", stopped)
+        self.assertTrue(out.endswith(" " * 60 + "\r"), repr(out[-80:]))
+
+    def test_takes_labels_off_at_most_a_batch_of_emails_at_a_time(self):
+        self.mailboxes(gmail=[email("<a@sender.example>")], INBOX=[email("<a@sender.example>")])
+        self.proton.create('"Labels/Gmail:Old"')
+        for _ in range(2):  # two copies with one Message-ID
+            self.proton._add("Labels/Gmail:Old", dict(next(iter(self.proton.folders["INBOX"].values()))))
+        real, stored = self.proton.uid, []
+
+        def spy(command, *args):
+            if command == "STORE":
+                stored.append(args[0])
+            return real(command, *args)
+
+        with mock.patch("gmail_proton_sync.imap.BATCH", 1), mock.patch.object(self.proton, "uid", spy):
+            self.assertIsNone(self.run_command("apply")[1])
+        self.assertEqual([len(uids.split(",")) for uids in stored], [1, 1])
 
 
 class Labels(CommandTest):

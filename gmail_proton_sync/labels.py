@@ -82,8 +82,8 @@ def remove_label(proton, label, mids, taken_off):
     taken_off(0)  # reading the label may have cleared the line
     # Cut by Message-ID, not by UID, so that the count reaches its total.
     for batch in batches(sorted(mids)):
-        chunk = ",".join(uid for mid in batch for uid in found.get(mid, []))
-        if chunk:
+        for uids in batches([uid for mid in batch for uid in found.get(mid, [])]):
+            chunk = ",".join(uids)
             ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
             ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
         taken_off(len(batch))
