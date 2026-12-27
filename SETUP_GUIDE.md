@@ -166,7 +166,7 @@ The tests use fake mailboxes and a fake keychain: they need no network, no Bridg
 
 - `No config.json yet` or `No saved ... password`: Run `python sync.py setup`
 - `Gmail "All Mail" is hidden` (or `"Trash"`, `"Spam"`): Tick "Show in IMAP" for that folder in Gmail, under Settings > Labels
-- `... failed with a server error, trying again in ... seconds`: Proton's server answered 502, 503 or 504. A change is tried 5 times before the run stops; then run the command again later
+- `... failed with a server or network error, trying again in ... seconds`: Proton's server answered 502, 503 or 504, or Bridge got no answer from it, for example because the internet connection or DNS dropped. A change is tried 5 times before the run stops; then run the command again later
 - `... returned only ... emails`: Run the command again. If it keeps happening, check the folder size limit (see [Prepare Gmail](#prepare-gmail))
 - Connection refused: Start Bridge and check that `bridge_port` in `config.json` matches Bridge
 - Login failed: Run `setup` again with the Gmail app password and the Bridge password

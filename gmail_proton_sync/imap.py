@@ -17,8 +17,8 @@ SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
 SENT = "Sent"  # Proton's Sent, as Bridge names it
 RETRY_WAITS = (5, 15, 30, 60)  # seconds between the tries of a change
-# How Bridge passes on an error of Proton's server that is likely to pass on its own.
-PASSING_ERROR = re.compile(rb"Status=50[234]\)")
+# How Bridge passes on an error that is likely to pass on its own: Proton's server failing, or the network.
+PASSING_ERROR = re.compile(rb"Status=50[234]\)|received no response from API")
 
 
 def ok(response, action):
@@ -29,7 +29,7 @@ def ok(response, action):
 
 
 def change(action, command, done=None):
-    """ok() for a command that changes Proton, sent again after a passing server error.
+    """ok() for a command that changes Proton, sent again after a passing server or network error.
 
     Repeating a command on UIDs changes nothing the first try already did. Where it would, as with
     creating a label, "done" says whether an earlier try went through despite the error.
@@ -38,7 +38,7 @@ def change(action, command, done=None):
         status, data = command()
         if status == "OK" or wait is None or not PASSING_ERROR.search(repr(data).encode()):
             return ok((status, data), action)
-        say(f"  {action} failed with a server error, trying again in {wait} seconds")
+        say(f"  {action} failed with a server or network error, trying again in {wait} seconds")
         time.sleep(wait)
         if done and done():
             return data
