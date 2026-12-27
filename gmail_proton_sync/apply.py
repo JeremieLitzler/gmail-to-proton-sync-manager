@@ -4,8 +4,8 @@ from functools import partial
 from typing import Callable, NamedTuple
 
 from .config import Stop, load_config
-from .imap import open_proton, progress, require_move
-from .labels import (delete_label, deletion_rows, emptied_labels, label_changes, label_emails, log_rows, readable,
+from .imap import open_proton, require_move
+from .labels import (delete_labels, deletion_rows, emptied_labels, label_changes, label_emails, log_rows, readable,
                      unlabel_emails)
 from .removals import CAPTIONS, compare, read_gmail, remove
 from .report import Action, write_csv
@@ -83,10 +83,7 @@ def cmd_apply(args):
     log = write_csv("applied", removals + rows + deletion_rows(deletions))
     done = remove(proton, removals, log)
     unlabelled = unlabel_emails(proton, [row for row in rows if row["action"] == Action.UNLABEL])
-    deleted, processed = 0, progress(len(deletions), "labels deleted")
-    for label in deletions:
-        deleted += delete_label(proton, label)
-        processed(1)
+    deleted = delete_labels(proton, deletions)
     labelled = label_emails(proton, additions)
     proton.logout()
     print(f"Moved {done} emails to Trash. Added labels to {labelled} emails. "

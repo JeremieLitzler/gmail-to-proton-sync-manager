@@ -21,6 +21,7 @@ import sys
 from gmail_proton_sync.apply import cmd_apply, cmd_dry_run
 from gmail_proton_sync.check import cmd_check
 from gmail_proton_sync.config import Stop
+from gmail_proton_sync.imap import clear_line
 from gmail_proton_sync.setup import cmd_setup
 from gmail_proton_sync.undo import cmd_undo
 
@@ -49,8 +50,7 @@ def main():
     try:
         args.run(args)
     except (Stop, imaplib.IMAP4.error, OSError) as error:
-        if sys.stdout.isatty():
-            print(" " * 60, end="\r", flush=True)  # a progress line may be left
+        clear_line()
         sys.exit(f"STOPPED: {error}")
 
 
