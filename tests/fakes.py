@@ -115,7 +115,9 @@ class FakeMailbox:
             target = unquote(args[1])
             if not self.writable or target not in self.folders:
                 return "NO", [b"cannot move"]
-            item = emails.pop(args[0])
+            item = emails.pop(args[0], None)
+            if item is None:  # as IMAP does: a UID that is gone is ignored
+                return "OK", [b""]
             self._add(target, item)
             if self.selected == "Trash":  # as Bridge does: leaving Trash loses the labels
                 for name, labelled in self.folders.items():
@@ -137,6 +139,6 @@ class FakeMailbox:
         if command == "EXPUNGE":
             assert self.writable
             for uid in set(args[0].split(",")) & self.deleted:
-                del emails[uid]
+                emails.pop(uid, None)
             return "OK", [b""]
         raise AssertionError(f"unexpected IMAP command {command}")

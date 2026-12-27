@@ -4,7 +4,7 @@ import re
 from typing import NamedTuple
 
 from .config import Stop
-from .imap import all_uids, batches, copy, fetch_headers, list_folders, ok, open_for_writing, quote, read_folder
+from .imap import all_uids, batches, change, copy, fetch_headers, list_folders, open_for_writing, quote, read_folder
 from .messages import message_id
 from .progress import progress, say
 from .report import Action
@@ -75,6 +75,12 @@ def add_labels(proton, folder, uids_by_label, count_added=lambda count: None):
             count_added(len(batch))
 
 
+def mark_and_expunge(proton, uids):
+    """Take the selected label off emails. Both commands go again together after a server error."""
+    status, data = proton.uid("STORE", uids, "+FLAGS", "(\\Deleted)")
+    return proton.uid("EXPUNGE", uids) if status == "OK" else (status, data)
+
+
 def remove_label(proton, label, mids, count_taken_off):
     """Take a label off emails. Return the Message-IDs that had it."""
     found = uids_by_id(proton, label)
@@ -85,8 +91,7 @@ def remove_label(proton, label, mids, count_taken_off):
     for batch in batches(sorted(mids)):
         for uids in batches([uid for mid in batch for uid in found.get(mid, [])]):
             chunk = ",".join(uids)
-            ok(proton.uid("STORE", chunk, "+FLAGS", "(\\Deleted)"), f"Removing {readable(label)}")
-            ok(proton.uid("EXPUNGE", chunk), f"Removing {readable(label)}")
+            change(f"Removing {readable(label)}", lambda: mark_and_expunge(proton, chunk))
         count_taken_off(len(batch))
     return had
 
@@ -101,7 +106,8 @@ def delete_label(proton, label):
     if all_uids(proton, label):
         return False
     proton.unselect()
-    ok(proton.delete(quote(label)), f"Deleting the label {readable(label)}")
+    change(f"Deleting the label {readable(label)}", lambda: proton.delete(quote(label)),
+           done=lambda: label not in proton_labels(proton))
     return True
 
 
@@ -115,7 +121,8 @@ def delete_labels(proton, labels):
 
 
 def create_label(proton, label):
-    ok(proton.create(quote(label)), f"Creating the label {readable(label)}")
+    change(f"Creating the label {readable(label)}", lambda: proton.create(quote(label)),
+           done=lambda: label in proton_labels(proton))
 
 
 def create_or_skip(proton, label):

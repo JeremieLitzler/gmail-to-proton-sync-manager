@@ -2,11 +2,12 @@
 import imaplib
 import re
 import ssl
+import time
 from datetime import datetime
 from email import message_from_bytes, policy
 
 from .config import Stop, password
-from .progress import progress
+from .progress import progress, say
 
 imaplib._MAXLINE = 50_000_000  # large mailboxes return very long UID lists
 
@@ -15,6 +16,9 @@ BATCH = 200
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
 SENT = "Sent"  # Proton's Sent, as Bridge names it
+RETRY_WAITS = (5, 15, 30, 60)  # seconds between the tries of a change
+# How Bridge passes on an error of Proton's server that is likely to pass on its own.
+PASSING_ERROR = re.compile(rb"Status=50[234]\)")
 
 
 def ok(response, action):
@@ -22,6 +26,22 @@ def ok(response, action):
     if status != "OK":
         raise Stop(f"{action} failed: {data}")
     return data
+
+
+def change(action, command, done=None):
+    """ok() for a command that changes Proton, sent again after a passing server error.
+
+    Repeating a command on UIDs changes nothing the first try already did. Where it would, as with
+    creating a label, "done" says whether an earlier try went through despite the error.
+    """
+    for wait in (*RETRY_WAITS, None):
+        status, data = command()
+        if status == "OK" or wait is None or not PASSING_ERROR.search(repr(data).encode()):
+            return ok((status, data), action)
+        say(f"  {action} failed with a server error, trying again in {wait} seconds")
+        time.sleep(wait)
+        if done and done():
+            return data
 
 
 def quote(name):
@@ -157,11 +177,11 @@ def open_for_writing(conn, folder):
 
 
 def move(conn, source, uid, target):
-    ok(conn.uid("MOVE", uid, quote(target)), f"Moving an email from {source}")
+    change(f"Moving an email from {source}", lambda: conn.uid("MOVE", uid, quote(target)))
 
 
 def copy(conn, source, uids, target):
-    ok(conn.uid("COPY", uids, quote(target)), f"Copying an email from {source}")
+    change(f"Copying an email from {source}", lambda: conn.uid("COPY", uids, quote(target)))
 
 
 def require_move(conn):
