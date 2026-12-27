@@ -7,6 +7,7 @@ from .config import Stop, load_config
 from .imap import open_proton, require_move
 from .labels import (delete_labels, deletion_rows, emptied_labels, label_changes, label_emails, log_rows, readable,
                      unlabel_emails)
+from .progress import timed
 from .removals import CAPTIONS, compare, read_gmail, remove
 from .report import Action, write_csv
 
@@ -21,12 +22,15 @@ class Analysis(NamedTuple):
 
 def analyse(cfg, proton):
     print("Reading Gmail...")
-    gmail = read_gmail(cfg)
+    with timed("read Gmail"):
+        gmail = read_gmail(cfg)
     print(f"Gmail has {gmail.total} emails. Reading Proton...")
-    stats, removals, labellable, keeps_labels = compare(cfg, proton, gmail.ids, gmail.trashed_ids, gmail.spam_ids)
+    with timed("read and compare Proton"):
+        stats, removals, labellable, keeps_labels = compare(cfg, proton, gmail.ids, gmail.trashed_ids, gmail.spam_ids)
     for key, caption in CAPTIONS.items():
         print(f"  {caption.format(**cfg)}: {stats[key]}")
-    changes, members = label_changes(proton, labellable, gmail.labels, keeps_labels)
+    with timed("compare labels"):
+        changes, members = label_changes(proton, labellable, gmail.labels, keeps_labels)
     print(f"  Emails to get labels: {sum(bool(row['labels']) for row in changes)}")
     print(f"  Emails to lose labels: {sum(bool(row['drop']) for row in changes)}")
     find_emptied_labels = partial(emptied_labels, members=members, labellable=labellable, gmail_labels=gmail.labels)
@@ -81,9 +85,12 @@ def cmd_apply(args):
     rows = log_rows(changes)
     additions = [row for row in rows if row["action"] == Action.LABEL]
     log = write_csv("applied", removals + rows + deletion_rows(deletions))
-    done = remove(proton, removals, log)
-    unlabelled = unlabel_emails(proton, [row for row in rows if row["action"] == Action.UNLABEL])
-    deleted = delete_labels(proton, deletions)
+    with timed("move emails to Trash"):
+        done = remove(proton, removals, log)
+    with timed("take labels off"):
+        unlabelled = unlabel_emails(proton, [row for row in rows if row["action"] == Action.UNLABEL])
+    with timed("delete labels"):
+        deleted = delete_labels(proton, deletions)
     labelled = label_emails(proton, additions)
     proton.logout()
     print(f"Moved {done} emails to Trash. Added labels to {labelled} emails. "

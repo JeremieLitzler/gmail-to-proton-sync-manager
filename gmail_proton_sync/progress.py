@@ -1,6 +1,11 @@
-"""The lines a terminal shows while a run reads and changes emails."""
+"""The lines a run shows while it reads and changes emails, and the timing of each step."""
+import contextlib
 import shutil
 import sys
+import time
+from datetime import datetime
+
+from . import config
 
 WIDTH = 80  # of a progress line, on a terminal wide enough
 step_line = ""  # of the change step under way, which the read counter repeats
@@ -29,6 +34,17 @@ def say(message):
     if sys.stdout.isatty():
         erase()
     print(message)
+
+
+@contextlib.contextmanager
+def timed(step):
+    """Print how long a step took, and add it to timing.log. A step that fails is not timed."""
+    start = time.perf_counter()
+    yield
+    took = f"{step}: {time.perf_counter() - start:.1f} s"
+    say(f"  Time, {took}")
+    with (config.BASE / "timing.log").open("a", encoding="utf-8") as log:
+        log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {sys.argv[1]} {took}\n")
 
 
 def progress(total, what, is_step=True):

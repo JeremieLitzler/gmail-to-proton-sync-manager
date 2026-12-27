@@ -6,7 +6,7 @@ from typing import NamedTuple
 from .config import Stop
 from .imap import all_uids, batches, change, copy, fetch_headers, list_folders, open_for_writing, quote, read_folder
 from .messages import message_id
-from .progress import progress, say
+from .progress import progress, say, timed
 from .report import Action
 
 ROOT = "Labels/"  # Bridge shows Proton labels as folders under this one
@@ -182,27 +182,29 @@ def unlabel_emails(proton, rows):
 def label_emails(proton, additions):
     refused = set()
     new = sorted({label for row in additions for label in row["labels"]} - proton_labels(proton))
-    count_created = progress(len(new), "labels created")
-    for label in new:
-        if not create_or_skip(proton, label):
-            refused.add(label)
-        count_created(1)
+    with timed("create labels"):
+        count_created = progress(len(new), "labels created")
+        for label in new:
+            if not create_or_skip(proton, label):
+                refused.add(label)
+            count_created(1)
     done = 0
-    count_added = progress(sum(len(row["labels"]) for row in additions), "labels added to emails")
-    for folder in dict.fromkeys(row["folder"] for row in additions):
-        rows = [row for row in additions if row["folder"] == folder]
-        open_for_writing(proton, folder)
-        # Check again that these UIDs are still the same emails.
-        now = {uid.decode(): message_id(headers) for uid, _, headers in
-               fetch_headers(proton, [row["uid"].encode() for row in rows], "MESSAGE-ID")}
-        unchanged = []
-        for row in rows:
-            if now.get(row["uid"]) != row["message_id"]:
-                say(f"  Skipped, changed since the scan: {row['subject']}")
-                continue
-            unchanged.append((set(row["labels"]) - refused, [row["uid"]]))
-        done += sum(bool(labels) for labels, _ in unchanged)
-        # Skipped emails and refused labels count too, so that the count reaches its total.
-        count_added(sum(len(row["labels"]) for row in rows) - sum(len(labels) for labels, _ in unchanged))
-        add_labels(proton, folder, group_by_label(unchanged), count_added)
+    with timed("add labels to emails"):
+        count_added = progress(sum(len(row["labels"]) for row in additions), "labels added to emails")
+        for folder in dict.fromkeys(row["folder"] for row in additions):
+            rows = [row for row in additions if row["folder"] == folder]
+            open_for_writing(proton, folder)
+            # Check again that these UIDs are still the same emails.
+            now = {uid.decode(): message_id(headers) for uid, _, headers in
+                   fetch_headers(proton, [row["uid"].encode() for row in rows], "MESSAGE-ID")}
+            unchanged = []
+            for row in rows:
+                if now.get(row["uid"]) != row["message_id"]:
+                    say(f"  Skipped, changed since the scan: {row['subject']}")
+                    continue
+                unchanged.append((set(row["labels"]) - refused, [row["uid"]]))
+            done += sum(bool(labels) for labels, _ in unchanged)
+            # Skipped emails and refused labels count too, so that the count reaches its total.
+            count_added(sum(len(row["labels"]) for row in rows) - sum(len(labels) for labels, _ in unchanged))
+            add_labels(proton, folder, group_by_label(unchanged), count_added)
     return done

@@ -82,6 +82,18 @@ class CommandTest(unittest.TestCase):
             return list(csv.DictReader(handle))
 
 
+class Timing(CommandTest):
+    def test_prints_and_logs_the_time_of_each_step(self):
+        out, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        logged = (self.base / "timing.log").read_text(encoding="utf-8").splitlines()
+        steps = ["read Gmail", "read and compare Proton", "compare labels", "move emails to Trash",
+                 "take labels off", "delete labels", "create labels", "add labels to emails"]
+        self.assertEqual([line.split(" ", 3)[3].rsplit(":", 1)[0] for line in logged], steps)
+        for step in steps:
+            self.assertIn(f"Time, {step}: ", out)
+
+
 class Setup(CommandTest):
     def setUp(self):
         super().setUp()

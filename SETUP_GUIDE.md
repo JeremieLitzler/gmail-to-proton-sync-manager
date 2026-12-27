@@ -144,7 +144,7 @@ The task stores the path of the repository folder: if you move the folder, remov
 
 ### Read the log
 
-Each run adds its date, its output and its errors to `sync.log` in the repository folder. To see the latest lines:
+Each run adds its date, its output and its errors to `sync.log` in the repository folder. Every `apply`, `dry-run` and `undo`, scheduled or not, also prints how long each step took and adds it, with the date, to `timing.log` in the same folder. To see the latest lines:
 
 ```powershell
 Get-Content sync.log -Tail 20 -Encoding UTF8

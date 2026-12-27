@@ -3,6 +3,7 @@ from .config import load_config
 from .imap import TRASH, all_uids, fetch_headers, move, open_for_writing, open_proton, require_move
 from .labels import add_labels, create_label, group_by_label, proton_labels, remove_labels, uids_by_id
 from .messages import message_id
+from .progress import timed
 from .report import Action, labels_of, read_csv
 
 
@@ -18,18 +19,22 @@ def cmd_undo(args):
         origins.setdefault(row["message_id"], []).append(row["folder"])
     proton = open_proton(cfg)
     require_move(proton)
-    found = [(uid.decode(), origins[message_id(h)].pop(0))
-             for uid, _, h in fetch_headers(proton, all_uids(proton, TRASH), "MESSAGE-ID")
-             if origins.get(message_id(h))]
-    open_for_writing(proton, TRASH)
-    for uid, folder in found:
-        move(proton, TRASH, uid, folder)
+    with timed("read Proton's Trash"):
+        found = [(uid.decode(), origins[message_id(h)].pop(0))
+                 for uid, _, h in fetch_headers(proton, all_uids(proton, TRASH), "MESSAGE-ID")
+                 if origins.get(message_id(h))]
+    with timed("move emails back"):
+        open_for_writing(proton, TRASH)
+        for uid, folder in found:
+            move(proton, TRASH, uid, folder)
     print(f"Moved {len(found)} emails back.")
-    restore_labels(proton, rows, removals)
-    added = group_by_label((labels_of(row), [row["message_id"]])
-                           for row in rows if row.get("action") == Action.LABEL)
-    existing = proton_labels(proton)  # a label deleted since has nothing to remove
-    unlabelled = remove_labels(proton, {label: mids for label, mids in added.items() if label in existing})
+    with timed("restore labels"):
+        restore_labels(proton, rows, removals)
+    with timed("remove added labels"):
+        added = group_by_label((labels_of(row), [row["message_id"]])
+                               for row in rows if row.get("action") == Action.LABEL)
+        existing = proton_labels(proton)  # a label deleted since has nothing to remove
+        unlabelled = remove_labels(proton, {label: mids for label, mids in added.items() if label in existing})
     print(f"Removed labels from {len(unlabelled)} emails.")
     proton.logout()
 
