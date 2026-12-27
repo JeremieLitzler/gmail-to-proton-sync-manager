@@ -49,6 +49,9 @@ def main():
     args = parser.parse_args()
     try:
         args.run(args)
+    except KeyboardInterrupt:
+        clear_line()
+        raise
     except (Stop, imaplib.IMAP4.error, OSError) as error:
         clear_line()
         sys.exit(f"STOPPED: {error}")
