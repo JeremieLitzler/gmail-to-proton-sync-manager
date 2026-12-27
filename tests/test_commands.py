@@ -578,6 +578,16 @@ class ServerErrors(CommandTest):
                     self.assertEqual(self.waits(), [5])
                     self.assert_synced()
 
+    def test_retries_when_the_network_drops(self):
+        no_host = ("NO", [b'received no response from API: Put "https://mail-api.proton.me/mail/v4/messages/unlabel": '
+                          b"dial tcp: lookup mail-api.proton.me: no such host"])
+        self.fill()
+        with self.failing("uid", "EXPUNGE", answer=no_host):
+            _, stopped = self.run_command("apply")
+        self.assertIsNone(stopped)
+        self.assertEqual(self.waits(), [5])
+        self.assert_synced()
+
     def test_stops_after_five_tries(self):
         with self.failing("uid", "EXPUNGE", times=5):
             _, stopped = self.run_command("apply")
