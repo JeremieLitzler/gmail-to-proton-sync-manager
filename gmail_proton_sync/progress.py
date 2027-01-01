@@ -1,5 +1,4 @@
 """The lines a run shows while it reads and changes emails, and the timing of each step."""
-import contextlib
 import shutil
 import sys
 import time
@@ -36,15 +35,22 @@ def say(message):
     print(message)
 
 
-@contextlib.contextmanager
-def timed(step):
+class timed:
     """Print how long a step took, and add it to timing.log. A step that fails is not timed."""
-    start = time.perf_counter()
-    yield
-    took = f"{step}: {time.perf_counter() - start:.1f} s"
-    say(f"  Time, {took}")
-    with (config.BASE / "timing.log").open("a", encoding="utf-8") as log:
-        log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {sys.argv[1]} {took}\n")
+
+    def __init__(self, step):
+        self.step = step
+
+    def __enter__(self):
+        self.start = time.perf_counter()
+
+    def __exit__(self, error, value, traceback):
+        if error:
+            return
+        took = f"{self.step}: {time.perf_counter() - self.start:.1f} s"
+        say(f"  Time, {took}")
+        with (config.BASE / "timing.log").open("a", encoding="utf-8") as log:
+            log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {sys.argv[1]} {took}\n")
 
 
 def progress(total, what, is_step=True):

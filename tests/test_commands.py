@@ -93,6 +93,13 @@ class Timing(CommandTest):
         for step in steps:
             self.assertIn(f"Time, {step}: ", out)
 
+    def test_does_not_time_a_step_that_fails(self):
+        with mock.patch.object(self.gmail, "login", side_effect=OSError("connection lost")):
+            out, stopped = self.run_command("apply")
+        self.assertEqual(stopped, "STOPPED: connection lost")
+        self.assertNotIn("Time, ", out)
+        self.assertFalse((self.base / "timing.log").exists())
+
 
 class Setup(CommandTest):
     def setUp(self):
