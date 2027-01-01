@@ -1,6 +1,7 @@
 """Gmail labels and the Proton labels that mirror them."""
 import base64
 import re
+from functools import partial
 from typing import NamedTuple
 
 from .config import Stop
@@ -91,7 +92,7 @@ def remove_label(proton, label, mids, count_taken_off):
     for batch in batches(sorted(mids)):
         for uids in batches([uid for mid in batch for uid in found.get(mid, [])]):
             chunk = ",".join(uids)
-            change(f"Removing {readable(label)}", lambda: mark_and_expunge(proton, chunk))
+            change(f"Removing {readable(label)}", partial(mark_and_expunge, proton, chunk))
         count_taken_off(len(batch))
     return had
 
