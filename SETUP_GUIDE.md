@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- Python 3 with the `keyring` package: `python -m pip install keyring`
+- Python 3 with the `keyring` package: `python -m pip install -r requirements.txt`, run from the repository folder
 - [Proton Mail Bridge](https://proton.me/mail/bridge) (needs a paid Proton plan), running and signed in
 - A Gmail account with 2-Step Verification, so that you can create an app password
 
