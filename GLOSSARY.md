@@ -20,6 +20,10 @@ _Avoid_: Direct email
 An email sitting in Gmail's Trash.
 _Avoid_: Deleted email
 
+**Archived email**:
+An email in Gmail's All Mail that is not in the Inbox.
+_Avoid_: Filed email
+
 **Absent email**:
 A **Came-through-Gmail email** with no **Counterpart** anywhere the sync looks in Gmail.
 _Avoid_: Missing email, non-existent email
