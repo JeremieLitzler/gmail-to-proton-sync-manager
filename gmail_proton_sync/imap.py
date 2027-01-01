@@ -11,7 +11,7 @@ from .progress import progress, say
 
 imaplib._MAXLINE = 50_000_000  # large mailboxes return very long UID lists
 
-BATCH = 200
+BATCH = 1000
 # Only INBOX, Archive and your own folders are scanned.
 SCAN_ROOTS = ("INBOX", "Archive")
 TRASH = "Trash"  # Proton's Trash, as Bridge names it
